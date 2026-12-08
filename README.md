@@ -1,5 +1,7 @@
 # FastHomeTv (`com.fasthometv.launcher`)
 
+![FastHomeTv Banner](FastHomeTv_Social_1280x640.png)
+
 **FastHomeTv** es un Launcher universal de alto rendimiento para **Android TV, Google TV, TV Box y Decodificadores (como Deco Mundo GO)**, diseñado con una arquitectura híbrida inspirada en [Gathin23/cleanyourtv](https://github.com/Gathin23/cleanyourtv) y [simbasjungles/free-my-tv](https://github.com/simbasjungles/free-my-tv).
 
 ---
@@ -31,6 +33,29 @@
 - **Compatibilidad Android 13 / 14 TV**: soporte seguro para *Direct Boot* en `BootReceiver`, registro de receptores con `RECEIVER_NOT_EXPORTED` y desbloqueo automático de `ACCESS_RESTRICTED_SETTINGS` para que el servicio de Accesibilidad no se desactive solo.
 
 ---
+
+## Capturas de Pantalla
+
+### Pantalla de Inicio y Vitrina Multimedia
+![Pantalla de Inicio](INICIO?raw=true)
+
+### Dock y Cajón de Aplicaciones
+![Dock y Aplicaciones](DOCK?raw=true)
+
+### Panel de Configuración y Rendimiento
+![Configuración](CONFIGURACION?raw=true)
+
+### Clima en Vivo (Open-Meteo)
+![Clima en Vivo](CLIMA?raw=true)
+
+### Selector de 10 Temas Dinámicos
+![Temas Dinámicos](TEMA?raw=true)
+
+### Gestión del Dock y Visibilidad de Apps
+![Información de App](INFORMACION_APP?raw=true)
+
+### Salvapantallas OLED Negro Puro
+![Pantalla de Bloqueo OLED](PANTALLA_BLOQUEO?raw=true)
 
 ## Características Principales
 - **Identidad Visual Única (`FastHomeTv` • `com.fasthometv.launcher`)**: Ícono vectorial exclusivo ([`ic_launcher.xml`](app/src/main/res/drawable/ic_launcher.xml)) y banner `16:9` nativo para Android TV ([`ic_banner.xml`](app/src/main/res/drawable/ic_banner.xml)).
