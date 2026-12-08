@@ -1,16 +1,13 @@
 package com.fasthometv.launcher
 
 import android.app.ActivityManager
-import android.app.AppOpsManager
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
-import android.os.Process
 import android.os.StatFs
 import android.provider.Settings
 import java.io.BufferedReader
@@ -20,17 +17,20 @@ import java.io.PrintWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 object SystemCommandRunner {
 
     private const val LOCAL_BRIDGE_PORT = 5039
 
     /**
-     * Lista blindada: JAMÁS permitir que ningún comando ADB desinstale o deshabilite FastHomeTv.
+     * Lista blindada: JAMÁS permitir que ningún comando ADB desinstale, deshabilite, borre o cierre FastHomeTv.
      */
     val PROTECTED_PACKAGES = setOf(
         "com.fasthometv.launcher"
     )
+
+    private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
 
     val DEBLOAT_DISABLE_PACKAGES = listOf(
         "com.ipgglobe.upgrade",
@@ -59,14 +59,52 @@ object SystemCommandRunner {
         "com.google.android.backdrop"
     )
 
+    fun isValidPackageName(pkg: String): Boolean {
+        return PACKAGE_NAME_REGEX.matches(pkg)
+    }
+
     /**
-     * Verifica que un comando shell jamás intente desinstalar o deshabilitar FastHomeTv.
+     * Escapa de forma estricta cualquier argumento de texto para shell POSIX usando comillas simples,
+     * impidiendo sustitución de comandos $(...), `...`, variables $VAR o saltos de línea.
+     */
+    fun shellQuoteSingle(raw: String): String {
+        val cleaned = raw.replace("\u0000", "").replace("\r", " ").replace("\n", " ")
+        return "'" + cleaned.replace("'", "'\"'\"'") + "'"
+    }
+
+    /**
+     * Verifica de forma estricta que ningún comando intente desinstalar, deshabilitar, limpiar,
+     * forzar cierre o eliminar archivos de FastHomeTv, bloqueando también comodines y metacaracteres evasivos.
      */
     private fun isSafeCommand(cmd: String): Boolean {
-        val lower = cmd.lowercase()
+        val normalized = cmd.lowercase().replace("\\s+".toRegex(), " ")
+        if (normalized.contains("\u0000")) return false
+
+        val destructiveVerbs = listOf(
+            "uninstall",
+            "disable",
+            "disable-user",
+            "disable-until-used",
+            "pm clear",
+            "cmd package clear",
+            "force-stop",
+            "am kill",
+            "rm ",
+            "rm\t",
+            "rmdir",
+            "suspend"
+        )
+
         for (protectedPkg in PROTECTED_PACKAGES) {
-            if ((lower.contains("uninstall") || lower.contains("disable") || lower.contains("clear")) &&
-                lower.contains(protectedPkg.lowercase())
+            val target = protectedPkg.lowercase()
+            val shortToken = "fasthometv"
+            val mentionsProtected = normalized.contains(target) || normalized.contains(shortToken)
+            if (mentionsProtected && destructiveVerbs.any { normalized.contains(it) }) {
+                return false
+            }
+            // Bloquear evasión con comodines sobre comandos destructivos de paquetes
+            if (destructiveVerbs.any { normalized.contains(it) } &&
+                (normalized.contains("*") || normalized.contains("?") || normalized.contains("$(") || normalized.contains("`"))
             ) {
                 return false
             }
@@ -75,52 +113,84 @@ object SystemCommandRunner {
     }
 
     /**
-     * Ejecuta un comando de sistema intentando primero el puente Shell local (UID 2000 en 127.0.0.1:5039),
-     * luego root (su) si el TV Box está rooteado, y finalmente sh local.
+     * Ejecuta un comando de sistema exigiendo un token criptográfico no vacío para cualquier puente local
+     * (impidiendo ejecución sin autenticación por apps de terceros en localhost), o delegando en root (su) / sh
+     * estándar con timeout estricto y drenaje de streams para evitar deadlocks.
      */
-    fun execShellCommand(cmd: String, timeoutMs: Int = 4500): Pair<Boolean, String> {
+    fun execShellCommand(cmd: String, timeoutMs: Int = 4500, bridgeToken: String? = null): Pair<Boolean, String> {
         if (!isSafeCommand(cmd)) {
             return false to "Bloqueado por protección anti-desinstalación de FastHomeTv"
         }
 
-        // 1. Puente ADB Shell Local (127.0.0.1:5039 con permisos UID 2000 shell)
-        try {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress("127.0.0.1", LOCAL_BRIDGE_PORT), 650)
-                socket.soTimeout = timeoutMs
-                val writer = PrintWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8), true)
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-                writer.println("$cmd; echo __EOF__; exit")
-                val response = StringBuilder()
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    if (line == "__EOF__") break
-                    response.append(line).append("\n")
+        // 1. Puente ADB Shell Local (127.0.0.1:5039) SOLO si se provee un token criptográfico explícito no vacío
+        if (!bridgeToken.isNullOrBlank()) {
+            try {
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress("127.0.0.1", LOCAL_BRIDGE_PORT), 650)
+                    socket.soTimeout = timeoutMs
+                    val writer = PrintWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8), true)
+                    val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                    writer.println("AUTH ${shellQuoteSingle(bridgeToken)}")
+                    writer.println("$cmd; echo __EOF__; exit")
+                    val response = StringBuilder()
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        if (line == "__EOF__") break
+                        if (line == "__UNAUTHORIZED__") {
+                            return false to "No autorizado en puente local"
+                        }
+                        response.append(line).append("\n")
+                    }
+                    return true to response.toString().trim()
                 }
-                return true to response.toString().trim()
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
 
-        // 2. Intento con su (para TV Boxes rooteados)
-        try {
-            val p = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-            val code = p.waitFor()
-            if (code == 0) {
-                val out = p.inputStream.bufferedReader().readText().trim()
-                return true to out
-            }
-        } catch (_: Exception) {
+        // 2. Intento con su (para TV Boxes rooteados) con timeout y drenaje seguro
+        runProcessWithTimeout(arrayOf("su", "-c", cmd), timeoutMs)?.let { (ok, out) ->
+            if (ok) return true to out
         }
 
-        // 3. Intento con sh estándar
+        // 3. Intento con sh estándar con timeout y drenaje seguro
+        return runProcessWithTimeout(arrayOf("sh", "-c", cmd), timeoutMs)
+            ?: (false to "timeout")
+    }
+
+    private fun runProcessWithTimeout(command: Array<String>, timeoutMs: Int): Pair<Boolean, String>? {
+        var process: Process? = null
         return try {
-            val p = Runtime.getRuntime().exec(arrayOf("sh", "-c", cmd))
-            val code = p.waitFor()
-            val out = p.inputStream.bufferedReader().readText().trim()
-            (code == 0) to out
+            process = ProcessBuilder(*command)
+                .redirectErrorStream(true)
+                .start()
+            val p = process
+            val outputBuilder = StringBuilder()
+            val readerThread = Thread {
+                try {
+                    p.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                        var line: String?
+                        while (reader.readLine().also { line = it } != null) {
+                            if (outputBuilder.length < 16_384) {
+                                outputBuilder.append(line).append('\n')
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            readerThread.isDaemon = true
+            readerThread.start()
+
+            val finished = p.waitFor(timeoutMs.toLong().coerceAtLeast(500L), TimeUnit.MILLISECONDS)
+            if (!finished) {
+                p.destroyForcibly()
+                return false to "timeout"
+            }
+            readerThread.join(300L)
+            (p.exitValue() == 0) to outputBuilder.toString().trim()
         } catch (e: Exception) {
-            false to (e.message ?: "error")
+            process?.destroyForcibly()
+            null
         }
     }
 
@@ -128,41 +198,6 @@ object SystemCommandRunner {
         return try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    fun isOverlayPermissionGranted(context: Context): Boolean {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Settings.canDrawOverlays(context)
-            } else {
-                true
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    fun isUsageStatsGranted(context: Context): Boolean {
-        return try {
-            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                appOps.unsafeCheckOpNoThrow(
-                    AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    Process.myUid(),
-                    context.packageName
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                appOps.checkOpNoThrow(
-                    AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    Process.myUid(),
-                    context.packageName
-                )
-            }
-            mode == AppOpsManager.MODE_ALLOWED
         } catch (_: Exception) {
             false
         }
@@ -179,27 +214,28 @@ object SystemCommandRunner {
     }
 
     /**
-     * Activa automáticamente el Servicio de Accesibilidad (estilo Projectivy Launcher),
+     * Activa automáticamente el Servicio de Accesibilidad, el lector de sesiones multimedia (Spotify/SoundCloud),
      * protege FastHomeTv contra cierre o desinstalación y otorga permisos de sistema.
      */
     fun enableAccessibilityAndDefaultHome(context: Context): Boolean {
         val pkg = context.packageName
-        val component = "$pkg/${LauncherAccessibilityService::class.java.name}"
+        if (!isValidPackageName(pkg)) return false
+        val accComponent = "$pkg/${LauncherAccessibilityService::class.java.name}"
+        val notifComponent = "$pkg/${MediaSessionBridgeService::class.java.name}"
         var ok = false
 
-        // 1. Primero vía Puente Shell ADB (UID 2000): desbloquea ACCESS_RESTRICTED_SETTINGS de Android 13/14
-        // (evitando que Android TV desmarque la casilla de Accesibilidad por 'disallowed by device admin policy')
         val shellCmd = buildString {
             append("pm enable $pkg; ")
             append("pm grant $pkg android.permission.WRITE_SECURE_SETTINGS; ")
+            append("pm grant $pkg android.permission.MEDIA_CONTENT_CONTROL; ")
             append("appops set $pkg ACCESS_RESTRICTED_SETTINGS allow; ")
             append("cmd appops set $pkg ACCESS_RESTRICTED_SETTINGS allow; ")
-            append("cmd appops set $pkg SYSTEM_ALERT_WINDOW allow; ")
-            append("cmd appops set $pkg GET_USAGE_STATS allow; ")
             append("cmd appops set $pkg RUN_IN_BACKGROUND allow; ")
             append("cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow; ")
-            append("settings put secure enabled_accessibility_services $component; ")
+            append("settings put secure enabled_accessibility_services $accComponent; ")
             append("settings put secure accessibility_enabled 1; ")
+            append("cmd notification allow_listener $notifComponent; ")
+            append("settings put secure enabled_notification_listeners $notifComponent; ")
             append("cmd package set-home-activity $pkg/.MainActivity; ")
             append("dumpsys deviceidle whitelist +$pkg; ")
             append("settings put secure screensaver_components $pkg/.ClockDream; ")
@@ -207,19 +243,24 @@ object SystemCommandRunner {
         }
         val (shellOk, _) = execShellCommand(shellCmd)
 
-        // 2. Respaldo vía WRITE_SECURE_SETTINGS directo
         try {
             val cr = context.contentResolver
-            val current = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
-            val updated = if (current.isBlank()) {
-                component
-            } else if (!current.contains(component)) {
-                "$current:$component"
-            } else {
-                current
+            val currentAcc = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+            val updatedAcc = when {
+                currentAcc.isBlank() -> accComponent
+                !currentAcc.contains(accComponent) -> "$currentAcc:$accComponent"
+                else -> currentAcc
             }
-            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated)
+            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updatedAcc)
             Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+
+            val currentNotif = Settings.Secure.getString(cr, "enabled_notification_listeners") ?: ""
+            val updatedNotif = when {
+                currentNotif.isBlank() -> notifComponent
+                !currentNotif.contains(notifComponent) -> "$currentNotif:$notifComponent"
+                else -> currentNotif
+            }
+            Settings.Secure.putString(cr, "enabled_notification_listeners", updatedNotif)
             ok = true
         } catch (_: Exception) {
         }
@@ -236,6 +277,7 @@ object SystemCommandRunner {
         onProgress: (String) -> Unit
     ): String {
         val myPkg = context.packageName
+        if (!isValidPackageName(myPkg)) return "Nombre de paquete inválido"
         onProgress("1/5 Blindando FastHomeTv ($myPkg) y aplicando bloqueo OTA + velocidad 0.5x...")
         try {
             val cr = context.contentResolver
@@ -259,17 +301,17 @@ object SystemCommandRunner {
 
         onProgress("2/5 Desactivando servicios de telemetría y actualización de operadora...")
         for (pkg in DEBLOAT_DISABLE_PACKAGES) {
-            if (pkg == myPkg || pkg in PROTECTED_PACKAGES) continue
+            if (pkg == myPkg || pkg in PROTECTED_PACKAGES || !isValidPackageName(pkg)) continue
             execShellCommand("pm disable-user --user 0 $pkg")
         }
 
         onProgress("3/5 Desinstalando bloatware (protegiendo siempre a FastHomeTv)...")
         for (pkg in DEBLOAT_UNINSTALL_PACKAGES) {
-            if (pkg == myPkg || pkg in PROTECTED_PACKAGES) continue
+            if (pkg == myPkg || pkg in PROTECTED_PACKAGES || !isValidPackageName(pkg)) continue
             execShellCommand("pm uninstall --user 0 $pkg")
         }
 
-        onProgress("4/5 Forzando FastHomeTv (Accesibilidad + Permisos + Launcher Predeterminado)...")
+        onProgress("4/5 Forzando FastHomeTv (Accesibilidad + Media + Launcher Predeterminado)...")
         enableAccessibilityAndDefaultHome(context)
 
         onProgress("5/5 Limpiando caché (2G) y compilando paquetes en speed-profile...")
@@ -284,17 +326,14 @@ object SystemCommandRunner {
      */
     fun sleepDevice(context: Context) {
         Thread {
-            // 1. Vía Puente Shell UID 2000 (KEYCODE_SLEEP 223)
             val (ok, _) = execShellCommand("input keyevent 223")
             if (ok) return@Thread
 
-            // 2. Vía AccessibilityService nativo (GLOBAL_ACTION_LOCK_SCREEN API 28+)
             enableAccessibilityAndDefaultHome(context)
             if (LauncherAccessibilityService.lockScreen()) {
                 return@Thread
             }
 
-            // 3. Fallback a Daydream / Somnambulator OLED
             try {
                 context.startActivity(
                     Intent(Intent.ACTION_MAIN)
@@ -311,11 +350,9 @@ object SystemCommandRunner {
      */
     fun rebootDevice(context: Context) {
         Thread {
-            // 1. Intento vía Puente Shell UID 2000 / su (`svc power reboot` o `reboot`)
             val (ok, _) = execShellCommand("svc power reboot || reboot")
             if (ok) return@Thread
 
-            // 2. Intento vía PowerManager
             try {
                 val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 pm?.reboot(null)
@@ -323,16 +360,16 @@ object SystemCommandRunner {
             } catch (_: Exception) {
             }
 
-            // 3. Broadcast nativo de Android TV Settings (DeviceSettingBroadcastReceiver)
+            // Broadcast restringido exclusivamente con permiso de sistema para evitar intercepción por terceros
             try {
                 context.sendBroadcast(
                     Intent("com.android.tv.settings.REBOOT_DEVICE")
-                        .setClassName("com.android.tv.settings", "com.android.tv.settings.DeviceSettingBroadcastReceiver")
+                        .setClassName("com.android.tv.settings", "com.android.tv.settings.DeviceSettingBroadcastReceiver"),
+                    "android.permission.REBOOT"
                 )
             } catch (_: Exception) {
             }
 
-            // 4. Abre el diálogo nativo de energía de Android TV (donde está Reiniciar)
             enableAccessibilityAndDefaultHome(context)
             if (!LauncherAccessibilityService.showPowerDialog()) {
                 try {
@@ -356,17 +393,14 @@ object SystemCommandRunner {
                 if (ok) return@Thread
             }
 
-            // 1. Vía AccessibilityService nativo (GLOBAL_ACTION_POWER_DIALOG)
             enableAccessibilityAndDefaultHome(context)
             if (LauncherAccessibilityService.showPowerDialog()) {
                 return@Thread
             }
 
-            // 2. Vía Puente Shell UID 2000 (`input keyevent --longpress 26`)
             val (ok, _) = execShellCommand("input keyevent --longpress 26")
             if (ok) return@Thread
 
-            // 3. Fallback a Acerca de / Reiniciar en Android TV Settings
             try {
                 context.startActivity(
                     Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)
@@ -377,9 +411,6 @@ object SystemCommandRunner {
         }.start()
     }
 
-    /**
-     * Devuelve el resumen en vivo de Memoria RAM y Almacenamiento disponible.
-     */
     fun getRamAndStorageSummary(context: Context): String {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
@@ -414,9 +445,6 @@ object SystemCommandRunner {
         }
     }
 
-    /**
-     * Elimina el caché de TODAS las aplicaciones instaladas y archivos temporales.
-     */
     fun clearAllAppsCache(context: Context): String {
         val beforeDiskMb = getFreeStorageMb()
         try {
@@ -434,10 +462,6 @@ object SystemCommandRunner {
         }
     }
 
-    /**
-     * Cierra todas las aplicaciones en segundo plano y optimiza la memoria RAM,
-     * protegiendo siempre a FastHomeTv y servicios críticos del sistema.
-     */
     fun optimizeRamAndCloseBackgroundApps(
         context: Context,
         installedPackages: List<String>
@@ -461,7 +485,7 @@ object SystemCommandRunner {
         val shellForceStops = StringBuilder("am kill-all")
 
         for (pkg in installedPackages) {
-            if (pkg in systemKeep || pkg in PROTECTED_PACKAGES) continue
+            if (pkg in systemKeep || pkg in PROTECTED_PACKAGES || !isValidPackageName(pkg)) continue
             try {
                 am?.killBackgroundProcesses(pkg)
                 closedCount++
@@ -488,9 +512,6 @@ object SystemCommandRunner {
         }
     }
 
-    /**
-     * Ejecuta el Turbo Boost Completo: Cierra apps en 2do plano + Limpia Caché + Optimiza RAM + Escalas 0.5x.
-     */
     fun runTurboBoostAll(
         context: Context,
         installedPackages: List<String>,
@@ -530,49 +551,78 @@ object SystemCommandRunner {
 
     /**
      * Envía una orden directa al Asistente de Google integrado en el Android TV (com.google.android.katniss)
-     * para controlar ampolletas Nexxt Home, interruptores inteligentes y cámaras Wi-Fi vinculadas en Google Home.
+     * usando Intents nativos seguros y comillas simples POSIX estrictas para impedir cualquier inyección de comandos.
      */
     fun sendGoogleHomeAssistantCommand(context: Context, commandText: String) {
-        Thread {
-            val escaped = commandText.replace("\"", "\\\"")
-            // 1. Intento vía Shell local directo a SearchActivityTrampoline de Google Assistant TV
-            val cmd = "am start -n com.google.android.katniss/com.google.android.apps.tvsearch.app.launch.trampoline.SearchActivityTrampoline " +
-                "-a com.google.android.googlequicksearchbox.GOOGLE_SEARCH " +
-                "--es query \"$escaped\" --es ${SearchManager.USER_QUERY} \"$escaped\""
-            val (ok, _) = execShellCommand(cmd)
-            if (ok) return@Thread
+        val sanitized = commandText.trim().take(160)
+        if (sanitized.isBlank()) return
 
-            // 2. Intento directo por Intent de Android
+        Thread {
+            // 1. Primero intento por Intent nativo de Android (sin pasar por shell)
             val intents = listOf(
                 Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
                     setPackage("com.google.android.katniss")
-                    putExtra(SearchManager.QUERY, commandText)
-                    putExtra(SearchManager.USER_QUERY, commandText)
+                    putExtra(SearchManager.QUERY, sanitized)
+                    putExtra(SearchManager.USER_QUERY, sanitized)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 },
                 Intent("android.speech.action.WEB_SEARCH").apply {
                     setPackage("com.google.android.katniss")
-                    putExtra(SearchManager.QUERY, commandText)
+                    putExtra(SearchManager.QUERY, sanitized)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 },
                 Intent(
                     Intent.ACTION_VIEW,
-                    Uri.parse("https://assistant.google.com/search?q=${URLEncoder.encode(commandText, "UTF-8")}")
+                    Uri.parse("https://assistant.google.com/search?q=${URLEncoder.encode(sanitized, "UTF-8")}")
                 ).apply {
                     setPackage("com.google.android.katniss")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                },
-                Intent(Intent.ACTION_ASSIST).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             )
             for (intent in intents) {
                 try {
-                    context.startActivity(intent)
-                    return@Thread
+                    val resolved = context.packageManager.resolveActivity(intent, 0)
+                    if (resolved != null) {
+                        context.startActivity(intent)
+                        return@Thread
+                    }
                 } catch (_: Exception) {
                 }
             }
+
+            // 2. Fallback vía Shell local usando comillas simples POSIX estrictas (sin expansión de $ ni ` `)
+            val safeQuoted = shellQuoteSingle(sanitized)
+            val cmd = "am start -n com.google.android.katniss/com.google.android.apps.tvsearch.app.launch.trampoline.SearchActivityTrampoline " +
+                "-a com.google.android.googlequicksearchbox.GOOGLE_SEARCH " +
+                "--es query $safeQuoted --es ${SearchManager.USER_QUERY} $safeQuoted"
+            val (ok, _) = execShellCommand(cmd)
+            if (ok) return@Thread
+
+            try {
+                context.startActivity(Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+
+    /**
+     * Envía un evento de tecla multimedia universal (Play/Pause, Next, Previous) compatible con cualquier reproductor.
+     */
+    fun dispatchMediaKeyFallback(context: Context, keyCode: Int) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            if (am != null) {
+                val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+                val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+                am.dispatchMediaKeyEvent(down)
+                am.dispatchMediaKeyEvent(up)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        val safeCode = keyCode.coerceIn(0, 300)
+        Thread {
+            execShellCommand("input keyevent $safeCode")
         }.start()
     }
 }

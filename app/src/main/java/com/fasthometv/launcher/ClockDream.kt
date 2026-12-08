@@ -12,8 +12,6 @@ import kotlin.random.Random
 
 /**
  * Salvapantallas minimalista estilo CleanYourTV (ClockDream)
- * Reemplaza a com.google.android.backdrop con un reloj flotante que se desplaza
- * suavemente cada 45 segundos para proteger el panel y no consumir RAM.
  */
 class ClockDream : DreamService() {
 
@@ -82,17 +80,21 @@ class ClockDream : DreamService() {
 
     override fun onDreamingStopped() {
         handler.removeCallbacks(moveRunnable)
+        if (::clockContainer.isInitialized) {
+            clockContainer.animate().cancel()
+        }
         super.onDreamingStopped()
     }
 
     private fun driftClock() {
+        if (!::root.isInitialized || !::clockContainer.isInitialized) return
         val maxDx = (root.width * 0.25f).coerceAtLeast(1f)
         val maxDy = (root.height * 0.25f).coerceAtLeast(1f)
         val nextX = Random.nextFloat() * (2 * maxDx) - maxDx
         val nextY = Random.nextFloat() * (2 * maxDy) - maxDy
 
         clockContainer.animate()
-            . alpha(0f)
+            .alpha(0f)
             .setDuration(600)
             .withEndAction {
                 clockContainer.translationX = nextX
@@ -105,4 +107,3 @@ class ClockDream : DreamService() {
             .start()
     }
 }
-
