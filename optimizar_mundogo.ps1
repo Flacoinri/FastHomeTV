@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$TvIp = "192.168.1.12"
 )
 
@@ -54,17 +54,18 @@ Write-Host "4. Aplicando mejoras de velocidad y compilación ART..."
 & $adb -s $dev shell pm trim-caches 2G
 & $adb -s $dev shell cmd package compile -m speed-profile -a
 
-Write-Host "5. Activando Accesibilidad (estilo Projectivy), Puente Local y Launcher Predeterminado..."
+Write-Host "5. Activando Accesibilidad (estilo Projectivy), Reproductor Universal y Launcher Predeterminado..."
 & $adb -s $dev shell pm uninstall com.italo.launcher 2>$null
 & $adb -s $dev shell pm grant com.fasthometv.launcher android.permission.WRITE_SECURE_SETTINGS
+& $adb -s $dev shell pm grant com.fasthometv.launcher android.permission.MEDIA_CONTENT_CONTROL
 & $adb -s $dev shell appops set com.fasthometv.launcher ACCESS_RESTRICTED_SETTINGS allow
-& $adb -s $dev shell appops set com.fasthometv.launcher SYSTEM_ALERT_WINDOW allow
-& $adb -s $dev shell appops set com.fasthometv.launcher GET_USAGE_STATS allow
+& $adb -s $dev shell cmd notification allow_listener com.fasthometv.launcher/com.fasthometv.launcher.MediaSessionBridgeService
+& $adb -s $dev shell settings put secure enabled_notification_listeners com.fasthometv.launcher/com.fasthometv.launcher.MediaSessionBridgeService
 & $adb -s $dev shell settings put secure enabled_accessibility_services com.fasthometv.launcher/com.fasthometv.launcher.LauncherAccessibilityService
 & $adb -s $dev shell settings put secure accessibility_enabled 1
 & $adb -s $dev shell cmd package set-home-activity com.fasthometv.launcher/.MainActivity
 & $adb -s $dev shell dumpsys deviceidle whitelist +com.fasthometv.launcher
 & $adb -s $dev shell settings put secure screensaver_components com.fasthometv.launcher/.ClockDream
-& $adb -s $dev shell "pkill -f 'nc -s 127.0.0.1 -p 5039'; nohup /system/bin/nc -s 127.0.0.1 -p 5039 -L /system/bin/sh >/dev/null 2>&1 &"
+& $adb -s $dev shell "pkill -f 'nc -s 127.0.0.1 -p 5039'" 2>$null
 
 Write-Host "¡Optimización Universal Android TV / Mundo GO con FastHomeTv (com.fasthometv.launcher) completada!"
