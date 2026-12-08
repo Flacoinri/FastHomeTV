@@ -84,8 +84,6 @@ class AppAdapter(
         init {
             tileBox.clipToOutline = true
             focusBorder.isDuplicateParentStateEnabled = true
-            // BlurMaskFilter necesita capa por software para verse en todas las versiones de Android TV
-            focusHaloRing.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         }
     }
 
@@ -130,11 +128,11 @@ class AppAdapter(
             if (lightMode) R.drawable.bg_card_light else R.drawable.bg_card
         )
 
-        // Resplandor (glow) exterior con el color vivo propio de la app
+        // Resplandor (glow) exterior acelerado por hardware con el color vivo propio de la app
         h.focusHaloRing.background = GlowDrawable(
             glowColor = GlowDrawable.vividGlowColor(app.accentColor),
-            insetPx = 9f * density,
-            cornerRadiusPx = 16f * density
+            glowSpreadPx = 8f * density,
+            baseCornerRadiusPx = 16f * density
         )
 
         applySelectionVisuals(h, h.card.isFocused, density, animateScale = false)

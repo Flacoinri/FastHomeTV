@@ -16,21 +16,19 @@
     android:paddingEnd="6dp"
     android:paddingBottom="6dp">
 
-    <!-- Contenedor con resplandor (glow) exterior que rodea a la aplicación seleccionada -->
+    <!-- Contenedor con resplandor (glow) exterior acelerado por hardware -->
     <FrameLayout
         android:id="@+id/focusHaloWrap"
         android:layout_width="match_parent"
-        android:layout_height="76dp"
+        android:layout_height="80dp"
         android:clipChildren="false"
-        android:clipToPadding="false"
-        android:padding="4dp">
+        android:clipToPadding="false">
 
         <View
             android:id="@+id/focusHaloRing"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:layout_gravity="center"
-            android:layout_margin="-6dp"
             android:importantForAccessibility="no"
             android:visibility="invisible" />
 
@@ -40,6 +38,8 @@
             android:layout_width="match_parent"
             android:layout_height="64dp"
             android:layout_gravity="center"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
             android:background="@drawable/bg_tile_inner">
 
             <ImageView

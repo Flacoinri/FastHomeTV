@@ -1713,7 +1713,9 @@ class MainActivity : Activity() {
             "Rojo Carmesí",
             "Dorado Ámbar",
             "Cian Ártico",
-            "Gris Titanio"
+            "Gris Titanio",
+            "Lavanda Neón",
+            "Amatista Oscuro"
         )
         val isAccActive = LauncherAccessibilityService.isEnabled(this)
         val isHomeDefault = cachedIsHomeDefault
@@ -3482,7 +3484,9 @@ class MainActivity : Activity() {
             Triple(6, "Rojo Carmesí (Crimson Cinema • Estilo Netflix)", "Tonos rojo cine intenso y carbón profundo en todo el Launcher"),
             Triple(7, "Dorado Ámbar (Sunset Gold • Cálido)", "Atmósfera dorada cálida y bronce elegante en pantalla y paneles"),
             Triple(8, "Cian Ártico (Cyber Titanium • Azul Hielo)", "Tonos turquesa ártico y azul titanio moderno"),
-            Triple(9, "Gris Titanio (Graphite Studio • Apple Pro)", "Acabado grafito metálico neutro de alto contraste")
+            Triple(9, "Gris Titanio (Graphite Studio • Apple Pro)", "Acabado grafito metálico neutro de alto contraste"),
+            Triple(10, "Lavanda Neón (Morado Vibrante)", "Degradado morado eléctrico y lavanda luminoso en toda la interfaz"),
+            Triple(11, "Amatista Oscuro (Morado Profundo OLED)", "Morado ciruela elegante sobre fondo nocturno profundo")
         )
 
         val options = mutableListOf<DrawerOption>()
@@ -3737,6 +3741,16 @@ class MainActivity : Activity() {
                 Color.parseColor("#1E293B"),
                 Color.parseColor("#090D16")
             )
+            10 -> intArrayOf(
+                Color.parseColor("#9333EA"),
+                Color.parseColor("#581C87"),
+                Color.parseColor("#1A092B")
+            )
+            11 -> intArrayOf(
+                Color.parseColor("#3B0764"),
+                Color.parseColor("#1A052B"),
+                Color.parseColor("#07020D")
+            )
             else -> intArrayOf(
                 Color.parseColor("#047857"),
                 Color.parseColor("#064E3B"),
@@ -3791,6 +3805,16 @@ class MainActivity : Activity() {
                 Color.parseColor("#334155"),
                 Color.parseColor("#1E293B"),
                 Color.parseColor("#090D16")
+            )
+            mode == 10 -> intArrayOf(
+                Color.parseColor("#7E22CE"),
+                Color.parseColor("#4C1D95"),
+                Color.parseColor("#160726")
+            )
+            mode == 11 -> intArrayOf(
+                Color.parseColor("#3B0764"),
+                Color.parseColor("#1E0633"),
+                Color.parseColor("#08020E")
             )
             else -> intArrayOf(
                 Color.parseColor("#111827"),

@@ -59,7 +59,7 @@
 
 ## Características Principales
 - **Identidad Visual Única (`FastHomeTv` • `com.fasthometv.launcher`)**: Ícono vectorial exclusivo ([`ic_launcher.xml`](app/src/main/res/drawable/ic_launcher.xml)) y banner `16:9` nativo para Android TV ([`ic_banner.xml`](app/src/main/res/drawable/ic_banner.xml)).
-- **10 Temas Dinámicos de Sistema Completo**: Tema Claro, Auto Día/Noche (Open-Meteo), Obsidiana OLED, Azul Zafiro, Púrpura Nébula, Esmeralda Aurora, Rojo Carmesí, Dorado Ámbar, Cian Ártico y Gris Titanio.
+- **12 Temas Dinámicos de Sistema Completo**: Tema Claro, Auto Día/Noche (Open-Meteo), Obsidiana OLED, Azul Zafiro, Púrpura Nébula, Esmeralda Aurora, Rojo Carmesí, Dorado Ámbar, Cian Ártico, Gris Titanio, **Lavanda Neón** y **Amatista Oscuro**.
 - **Vitrina Multimedia Automática (`EXPLORA | PELÍCULAS | SHOWS | SERIES`)**: Rotación automática de catálogo con memoria de foco por pestaña y caché en disco.
 - **Salvapantallas OLED Propio Integrado (Activo por defecto • 5 min)**: Reloj, fecha y clima flotante sobre negro puro `#000000` sin depender de `com.google.android.backdrop`.
 - **Clima en Vivo (Open-Meteo)**: Pronóstico meteorológico actualizado en la cabecera y en el salvapantallas.
