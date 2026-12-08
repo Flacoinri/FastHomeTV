@@ -297,6 +297,7 @@ class MainActivity : Activity() {
         // El reproductor arranca oculto; solo aparece con música activa y nunca en pantallas ultra pequeñas (< 600dp)
         isCompactHeader = screenWidthDp < 600
         miniPlayerBar.visibility = View.GONE
+        inputsPill.visibility = if (prefs.getBoolean("show_inputs_pill", false)) View.VISIBLE else View.GONE
 
         // Columnas responsivas para allGrid según ancho disponible
         currentGridSpanCount = when {
@@ -552,6 +553,7 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacks(screensaverDriftRunnable)
         mainHandler.removeCallbacks(mediaAutoRotateRunnable)
         mainHandler.removeCallbacks(mediaSessionPollRunnable)
+        mainHandler.removeCallbacks(weatherAutoRefreshRunnable)
         pendingPowerRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingPowerRunnable = null
         MediaSessionBridgeService.unregisterListener(mediaSessionListener)
@@ -573,6 +575,7 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacks(screensaverIdleRunnable)
         mainHandler.removeCallbacks(mediaAutoRotateRunnable)
         mainHandler.removeCallbacks(mediaSessionPollRunnable)
+        mainHandler.removeCallbacks(weatherAutoRefreshRunnable)
         MediaSessionBridgeService.unregisterListener(mediaSessionListener)
         if (isScreensaverActive) {
             stopBuiltinScreensaver()
@@ -791,8 +794,6 @@ class MainActivity : Activity() {
         val density = resources.displayMetrics.density
         if (snapshot != null && !isCompactHeader) {
             if (miniPlayerBar.visibility != View.VISIBLE) {
-                // Mostrar reproductor en fila 2 sin ocultar nunca el saludo ni la fecha
-                spotlightStatus.visibility = View.GONE
                 miniPlayerBar.alpha = 0f
                 miniPlayerBar.visibility = View.VISIBLE
                 miniPlayerBar.animate().alpha(1f).setDuration(180L).start()
@@ -826,9 +827,8 @@ class MainActivity : Activity() {
             } == true
             miniPlayerBar.animate().cancel()
             miniPlayerBar.visibility = View.GONE
-            spotlightStatus.visibility = View.VISIBLE
             if (hadFocusInsidePlayer) {
-                getActiveMediaTabView().requestFocus()
+                networkPill.requestFocus()
             }
         }
     }
@@ -1758,6 +1758,24 @@ class MainActivity : Activity() {
                 iconTint = Color.parseColor("#FBBF24")
             ) {
                 showThemeDrawer()
+            },
+            // 3.5) BOTÓN ENTRADAS EN BARRA SUPERIOR (Oculto por defecto en decodificadores)
+            DrawerOption(
+                iconRes = R.drawable.ic_tv,
+                title = "Botón Entradas en Inicio",
+                subtitle = if (prefs.getBoolean("show_inputs_pill", false)) {
+                    "Visible en la barra superior (útil en Smart TV). Pulsa OK para ocultarlo en decodificadores"
+                } else {
+                    "Oculto en la barra superior (ideal para decodificadores). Pulsa OK para mostrarlo"
+                },
+                badge = if (prefs.getBoolean("show_inputs_pill", false)) "VISIBLE" else "OCULTO",
+                badgeColor = if (prefs.getBoolean("show_inputs_pill", false)) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8"),
+                iconTint = Color.parseColor("#38BDF8")
+            ) {
+                val next = !prefs.getBoolean("show_inputs_pill", false)
+                prefs.edit().putBoolean("show_inputs_pill", next).apply()
+                inputsPill.visibility = if (next) View.VISIBLE else View.GONE
+                showUnifiedSettingsDrawer()
             },
             // 4) SALVAPANTALLAS (SOLO QUE DIGA SALVAPANTALLAS)
             DrawerOption(
@@ -3898,7 +3916,19 @@ class MainActivity : Activity() {
         drawerAdapter.setLightMode(useLight)
     }
 
+    private var lastWeatherFetchMs: Long = 0L
+
+    private val weatherAutoRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed) {
+                fetchLiveWeather()
+                mainHandler.postDelayed(this, 20 * 60_000L)
+            }
+        }
+    }
+
     private fun fetchLiveWeather() {
+        lastWeatherFetchMs = System.currentTimeMillis()
         safeExecute {
             var conn: HttpURLConnection? = null
             try {
@@ -4039,8 +4069,13 @@ class MainActivity : Activity() {
         mainHandler.postDelayed(mediaSessionPollRunnable, 2_000L)
         mainHandler.removeCallbacks(mediaAutoRotateRunnable)
         mainHandler.postDelayed(mediaAutoRotateRunnable, 180_000L)
+        mainHandler.removeCallbacks(weatherAutoRefreshRunnable)
+        mainHandler.postDelayed(weatherAutoRefreshRunnable, 20 * 60_000L)
 
         val now = System.currentTimeMillis()
+        if (now - lastWeatherFetchMs > 15 * 60_000L) {
+            fetchLiveWeather()
+        }
         val lastRot = prefs.getLong("last_media_rotate_ms", 0L)
         if (lastRot == 0L) {
             prefs.edit().putLong("last_media_rotate_ms", now).apply()
@@ -4121,25 +4156,35 @@ class MainActivity : Activity() {
 
             val focused = window.currentFocus
             val isFocusedInHeaderPills = focused === weatherPill ||
-                focused === networkPill ||
-                focused === inputsPill ||
-                focused === settingsPill
-            val isFocusedInMediaTabs = focused === tabExplore ||
-                focused === tabMovies ||
-                focused === tabShows ||
-                focused === tabSeries ||
                 focused === playerTrackBtn ||
                 focused === playerPrevBtn ||
                 focused === playerPlayPauseBtn ||
-                focused === playerNextBtn
+                focused === playerNextBtn ||
+                focused === networkPill ||
+                focused === inputsPill ||
+                focused === settingsPill
+            val isFocusedInMediaTabs = focused === tabExplore || focused === tabMovies || focused === tabShows || focused === tabSeries
             val isFocusedInMediaRow = focused != null && isDescendantOf(focused, mediaRow)
             val isFocusedInDock = focused != null && isDescendantOf(focused, favRow)
             val isFocusedInCategoryTabs = focused === catAll || focused === catRecent || focused === catStreaming || focused === catMedia || focused === catTools
             val isFocusedInAllGrid = focused != null && isDescendantOf(focused, allGrid)
 
-            // 0. Navegación desde la barra superior (Clima -> Red -> Entradas -> Ajustes)
+            // 0. Navegación desde la barra superior (Clima -> Reproductor -> Red -> [Entradas] -> Ajustes)
             if (isFocusedInHeaderPills && focused != null) {
-                val headerOrder = listOf<View>(weatherPill, networkPill, inputsPill, settingsPill)
+                val headerOrder = buildList<View> {
+                    add(weatherPill)
+                    if (miniPlayerBar.visibility == View.VISIBLE) {
+                        add(playerTrackBtn)
+                        add(playerPrevBtn)
+                        add(playerPlayPauseBtn)
+                        add(playerNextBtn)
+                    }
+                    add(networkPill)
+                    if (inputsPill.visibility == View.VISIBLE) {
+                        add(inputsPill)
+                    }
+                    add(settingsPill)
+                }
                 val hIdx = headerOrder.indexOf(focused)
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> return true
@@ -4155,44 +4200,23 @@ class MainActivity : Activity() {
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (isAppsExpanded) setAppsExpanded(false)
-                        if (miniPlayerBar.visibility == View.VISIBLE && hIdx >= 1) {
-                            playerTrackBtn.requestFocus()
-                        } else {
-                            getActiveMediaTabView().requestFocus()
-                        }
+                        getActiveMediaTabView().requestFocus()
                         return true
                     }
                 }
             }
 
-            // 1. Navegación controlada en las pestañas (EXPLORA, PELÍCULAS, SHOWS, SERIES) + Mini Reproductor
-            if (isFocusedInMediaTabs && focused != null) {
-                val row2Order = buildList<View> {
-                    add(tabExplore)
-                    add(tabMovies)
-                    add(tabShows)
-                    add(tabSeries)
-                    if (miniPlayerBar.visibility == View.VISIBLE) {
-                        add(playerTrackBtn)
-                        add(playerPrevBtn)
-                        add(playerPlayPauseBtn)
-                        add(playerNextBtn)
-                    }
-                }
-                val r2Idx = row2Order.indexOf(focused)
+            // 1. Navegación controlada en las pestañas (EXPLORA, PELÍCULAS, SHOWS, SERIES)
+            if (isFocusedInMediaTabs) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (r2Idx <= 0) return true
-                        row2Order[r2Idx - 1].requestFocus()
-                        return true
+                        if (focused === tabExplore) return true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (r2Idx < 0 || r2Idx >= row2Order.size - 1) return true
-                        row2Order[r2Idx + 1].requestFocus()
-                        return true
+                        if (focused === tabSeries) return true
                     }
                     KeyEvent.KEYCODE_DPAD_UP -> {
-                        if (r2Idx >= 4) networkPill.requestFocus() else weatherPill.requestFocus()
+                        weatherPill.requestFocus()
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {

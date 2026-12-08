@@ -34,6 +34,28 @@
 
 ---
 
+## Capturas de la Actualización v0.2
+
+### Nuevo Inicio (Tema Morado + Reproductor Compacto + Etiquetas de Alto Contraste)
+![Inicio v0.2](Capturas%20App/ACTUALIZACION%20V0.2/INICIO.jpeg?raw=true)
+
+### Reproductor Multimedia Universal en Barra Superior
+![Reproductor](Capturas%20App/ACTUALIZACION%20V0.2/REPRODUCTOR.jpeg?raw=true)
+
+### Controles Directos del Reproductor
+![Botón Reproductor](Capturas%20App/ACTUALIZACION%20V0.2/BOTON%20REPRODUCTOR.jpeg?raw=true)
+
+### Selector Rápido de Plataformas Musicales
+![Menú Reproductor](Capturas%20App/ACTUALIZACION%20V0.2/menu%20reproductor.jpeg?raw=true)
+
+### Efecto Glow / Brillo Adaptativo al Seleccionar Apps
+![Efecto Glow](Capturas%20App/ACTUALIZACION%20V0.2/EFECTO%20GLOW.jpeg?raw=true)
+
+### Opción para Ocultar/Mostrar Botón Entradas en Decodificadores
+![Botón Ocultar Entradas](Capturas%20App/ACTUALIZACION%20V0.2/boton%20ocultar%20entradas.jpeg?raw=true)
+
+---
+
 ## Capturas de Pantalla
 
 ### Pantalla de Inicio y Vitrina Multimedia

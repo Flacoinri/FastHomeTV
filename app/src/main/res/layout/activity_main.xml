@@ -111,6 +111,122 @@
                 android:layout_height="1dp"
                 android:layout_weight="1" />
 
+            <!-- Universal Home Screen Mini Media Player (centrado en fila 1 entre Clima y Red/Ajustes) -->
+            <LinearLayout
+                android:id="@+id/miniPlayerBar"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/playerTrackBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_pill"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_player_open"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:minWidth="48dp"
+                    android:minHeight="44dp"
+                    android:orientation="horizontal"
+                    android:paddingStart="7dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="4dp">
+
+                    <ImageView
+                        android:id="@+id/playerArt"
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:background="@drawable/bg_badge"
+                        android:importantForAccessibility="no"
+                        android:padding="4dp"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/ic_music" />
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="7dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/playerTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:maxWidth="105dp"
+                            android:maxLines="1"
+                            android:text="@string/player_idle_title"
+                            android:textColor="@color/pill_text_color"
+                            android:textSize="10.5sp" />
+
+                        <TextView
+                            android:id="@+id/playerSubtitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxWidth="105dp"
+                            android:maxLines="1"
+                            android:text="@string/player_idle_subtitle"
+                            android:textColor="@color/pill_text_color"
+                            android:textSize="8.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <ImageView
+                    android:id="@+id/playerPrevBtn"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_player_btn"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_player_prev"
+                    android:focusable="true"
+                    android:padding="10dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_prev" />
+
+                <ImageView
+                    android:id="@+id/playerPlayPauseBtn"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_player_btn"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_player_play_pause"
+                    android:focusable="true"
+                    android:padding="9dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_play" />
+
+                <ImageView
+                    android:id="@+id/playerNextBtn"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_player_btn"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_player_next"
+                    android:focusable="true"
+                    android:padding="10dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_next" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
             <!-- Top-Right 3 Clean Pills with Vector Icons + Clear Labels -->
             <LinearLayout
                 android:layout_width="wrap_content"
@@ -303,116 +419,6 @@
                 android:maxLines="1"
                 android:textColor="#CBD5E1"
                 android:textSize="12sp" />
-
-            <!-- Universal Home Screen Mini Media Player (en fila 2 a la derecha, sin ocultar saludo/fecha ni chocar con el clima) -->
-            <LinearLayout
-                android:id="@+id/miniPlayerBar"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:clipChildren="false"
-                android:clipToPadding="false"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:visibility="gone">
-
-                <LinearLayout
-                    android:id="@+id/playerTrackBtn"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_pill"
-                    android:clickable="true"
-                    android:contentDescription="@string/cd_player_open"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:minWidth="48dp"
-                    android:minHeight="48dp"
-                    android:orientation="horizontal"
-                    android:paddingStart="8dp"
-                    android:paddingTop="4dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="4dp">
-
-                    <ImageView
-                        android:id="@+id/playerArt"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:background="@drawable/bg_badge"
-                        android:importantForAccessibility="no"
-                        android:padding="5dp"
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/ic_music" />
-
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/playerTitle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:fontFamily="sans-serif-medium"
-                            android:maxWidth="150dp"
-                            android:maxLines="1"
-                            android:text="@string/player_idle_title"
-                            android:textColor="@color/pill_text_color"
-                            android:textSize="11sp" />
-
-                        <TextView
-                            android:id="@+id/playerSubtitle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxWidth="150dp"
-                            android:maxLines="1"
-                            android:text="@string/player_idle_subtitle"
-                            android:textColor="@color/pill_text_color"
-                            android:textSize="9sp" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <ImageView
-                    android:id="@+id/playerPrevBtn"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="4dp"
-                    android:background="@drawable/bg_player_btn"
-                    android:clickable="true"
-                    android:contentDescription="@string/cd_player_prev"
-                    android:focusable="true"
-                    android:padding="14dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_prev" />
-
-                <ImageView
-                    android:id="@+id/playerPlayPauseBtn"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="4dp"
-                    android:background="@drawable/bg_player_btn"
-                    android:clickable="true"
-                    android:contentDescription="@string/cd_player_play_pause"
-                    android:focusable="true"
-                    android:padding="13dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_play" />
-
-                <ImageView
-                    android:id="@+id/playerNextBtn"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="4dp"
-                    android:background="@drawable/bg_player_btn"
-                    android:clickable="true"
-                    android:contentDescription="@string/cd_player_next"
-                    android:focusable="true"
-                    android:padding="14dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_next" />
-            </LinearLayout>
         </LinearLayout>
 
         <!-- Collapsible Media Showcase Row (simplified hierarchy without redundant wrapper) -->
