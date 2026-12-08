@@ -8,65 +8,93 @@
     android:clipToPadding="false"
     android:focusable="true"
     android:gravity="center_horizontal"
+    android:minWidth="48dp"
+    android:minHeight="48dp"
     android:orientation="vertical"
-    android:paddingStart="8dp"
-    android:paddingTop="8dp"
-    android:paddingEnd="8dp"
+    android:paddingStart="6dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="6dp"
     android:paddingBottom="6dp">
 
-    <!-- 16:9 Rounded Apple TV Tile -->
+    <!-- Contenedor con resplandor (glow) exterior que rodea a la aplicación seleccionada -->
     <FrameLayout
-        android:id="@+id/tileBox"
+        android:id="@+id/focusHaloWrap"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:background="@drawable/bg_tile_inner">
+        android:layout_height="76dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:padding="4dp">
 
-        <ImageView
-            android:id="@+id/banner"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:contentDescription="@null"
-            android:scaleType="centerCrop"
-            android:visibility="gone" />
-
-        <ImageView
-            android:id="@+id/icon"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_gravity="center"
-            android:contentDescription="@null"
-            android:scaleType="fitCenter" />
-
-        <!-- Focus border overlay so it never gets covered by centerCrop banner -->
         <View
-            android:id="@+id/focusBorder"
+            android:id="@+id/focusHaloRing"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@drawable/bg_card" />
+            android:layout_gravity="center"
+            android:layout_margin="-6dp"
+            android:importantForAccessibility="no"
+            android:visibility="invisible" />
 
-        <TextView
-            android:id="@+id/pinBadge"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:layout_gravity="top|end"
-            android:layout_margin="5dp"
-            android:background="@drawable/bg_badge"
-            android:gravity="center"
-            android:text="★"
-            android:textColor="#FBBF24"
-            android:textSize="9sp"
-            android:visibility="gone" />
+        <!-- 16:9 Rounded Apple TV Tile -->
+        <FrameLayout
+            android:id="@+id/tileBox"
+            android:layout_width="match_parent"
+            android:layout_height="64dp"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_tile_inner">
+
+            <ImageView
+                android:id="@+id/banner"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/icon"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:scaleType="fitCenter" />
+
+            <!-- Focus border overlay so it never gets covered by centerCrop banner -->
+            <View
+                android:id="@+id/focusBorder"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_card"
+                android:importantForAccessibility="no" />
+
+            <TextView
+                android:id="@+id/pinBadge"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="5dp"
+                android:background="@drawable/bg_badge"
+                android:gravity="center"
+                android:importantForAccessibility="no"
+                android:text="@string/pin_star_symbol"
+                android:textColor="#FBBF24"
+                android:textSize="9sp"
+                android:visibility="gone" />
+        </FrameLayout>
     </FrameLayout>
 
     <TextView
         android:id="@+id/label"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="3dp"
         android:ellipsize="end"
         android:fontFamily="sans-serif-medium"
         android:gravity="center"
         android:maxLines="1"
+        android:paddingStart="6dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="2dp"
         android:textColor="#94A3B8"
         android:textSize="12sp" />
 </LinearLayout>

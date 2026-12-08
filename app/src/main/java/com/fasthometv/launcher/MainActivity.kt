@@ -16,11 +16,13 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
+import android.util.LruCache
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -28,7 +30,9 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
@@ -40,10 +44,13 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Calendar
+import java.util.Collections
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 class MainActivity : Activity() {
@@ -55,10 +62,19 @@ class MainActivity : Activity() {
     private lateinit var dateClockView: TextClock
     private lateinit var greeting: TextView
     private lateinit var weatherPill: TextView
+    private lateinit var miniPlayerBar: View
+    private lateinit var greetingColumn: View
+    private var isCompactHeader = false
+    private lateinit var playerTrackBtn: View
+    private lateinit var playerArt: ImageView
+    private lateinit var playerTitle: TextView
+    private lateinit var playerSubtitle: TextView
+    private lateinit var playerPrevBtn: ImageView
+    private lateinit var playerPlayPauseBtn: ImageView
+    private lateinit var playerNextBtn: ImageView
     private lateinit var networkPill: TextView
     private lateinit var inputsPill: TextView
     private lateinit var settingsPill: TextView
-    private lateinit var exploreSection: View
     private lateinit var tabsHeaderRow: View
     private lateinit var tabExplore: TextView
     private lateinit var tabMovies: TextView
@@ -102,13 +118,33 @@ class MainActivity : Activity() {
     private lateinit var drawerAdapter: DrawerAdapter
 
     private val prefs by lazy { getSharedPreferences("launcher", MODE_PRIVATE) }
-    private val colorCache = HashMap<String, Int>()
-    private val bitmapCache = HashMap<String, Bitmap>()
+    private val colorCache = Collections.synchronizedMap(HashMap<String, Int>())
+    private val bitmapCache = object : LruCache<String, Bitmap>(12 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
+    }
     private val lastFocusedMediaIndexByTab = HashMap<String, Int>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bgExecutor = Executors.newSingleThreadExecutor()
+    private val isHeavyTaskRunning = AtomicBoolean(false)
+    private val isAppsLoading = AtomicBoolean(false)
 
+    @Volatile
     private var cachedRawApps: List<AppEntry>? = null
+
+    @Volatile
+    private var cachedFreeRamMb: Long = 512L
+
+    @Volatile
+    private var cachedRamSummary: String = "Calculando estado de RAM y almacenamiento..."
+
+    @Volatile
+    private var cachedIsHomeDefault: Boolean = true
+
+    private var activeDialog: AlertDialog? = null
+    private var pendingPowerRunnable: Runnable? = null
+    private var currentGridSpanCount: Int = 6
 
     private var selectedMediaTab: String = "EXPLORE"
     private var selectedCategory: String = "ALL"
@@ -120,10 +156,28 @@ class MainActivity : Activity() {
     private var viewToRestoreFocus: View? = null
 
     private var weatherSummary: String = "⛅ Clima"
-    private var weatherDetails: String = "Obteniendo pronóstico local desde Open-Meteo..."
+    private var weatherDetails: String = "Pronóstico local desde Open-Meteo (activa ubicación automática en Clima si deseas cambiar ciudad)."
     private var isDaytimeWeather: Boolean = true
 
+    private val mediaCatalogLock = Any()
     private val mediaCatalog = ArrayList<MediaItem>()
+
+    private val mediaSessionListener: (NowPlayingSnapshot?) -> Unit = { snapshot ->
+        mainHandler.post {
+            if (!isFinishing && !isDestroyed) {
+                renderMiniPlayerSnapshot(snapshot)
+            }
+        }
+    }
+
+    private val mediaSessionPollRunnable = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed && !isScreensaverActive) {
+                MediaSessionBridgeService.refreshSessions(this@MainActivity)
+                mainHandler.postDelayed(this, 4_000L)
+            }
+        }
+    }
 
     private val screensaverIdleRunnable = Runnable {
         if (!isFinishing && !isScreensaverActive) {
@@ -173,7 +227,11 @@ class MainActivity : Activity() {
             prefs.edit().putInt("screensaver_timeout_min", 5).apply()
         }
 
-        selectedMediaTab = prefs.getString("selected_media_tab", "EXPLORE") ?: "EXPLORE"
+        selectedMediaTab = savedInstanceState?.getString("saved_media_tab")
+            ?: prefs.getString("selected_media_tab", "EXPLORE")
+            ?: "EXPLORE"
+        selectedCategory = savedInstanceState?.getString("saved_category") ?: "ALL"
+        val restoreExpanded = savedInstanceState?.getBoolean("saved_apps_expanded", false) ?: false
 
         rootContainer = findViewById(R.id.rootContainer)
         mainContentColumn = findViewById(R.id.mainContentColumn)
@@ -182,10 +240,18 @@ class MainActivity : Activity() {
         dateClockView = findViewById(R.id.dateClock)
         greeting = findViewById(R.id.greeting)
         weatherPill = findViewById(R.id.weatherPill)
+        miniPlayerBar = findViewById(R.id.miniPlayerBar)
+        greetingColumn = findViewById(R.id.greetingColumn)
+        playerTrackBtn = findViewById(R.id.playerTrackBtn)
+        playerArt = findViewById(R.id.playerArt)
+        playerTitle = findViewById(R.id.playerTitle)
+        playerSubtitle = findViewById(R.id.playerSubtitle)
+        playerPrevBtn = findViewById(R.id.playerPrevBtn)
+        playerPlayPauseBtn = findViewById(R.id.playerPlayPauseBtn)
+        playerNextBtn = findViewById(R.id.playerNextBtn)
         networkPill = findViewById(R.id.networkPill)
         inputsPill = findViewById(R.id.inputsPill)
         settingsPill = findViewById(R.id.settings)
-        exploreSection = findViewById(R.id.exploreSection)
         tabsHeaderRow = findViewById(R.id.tabsHeaderRow)
         tabExplore = findViewById(R.id.tabExplore)
         tabMovies = findViewById(R.id.tabMovies)
@@ -218,12 +284,34 @@ class MainActivity : Activity() {
 
         sideDrawerPanel.clipToOutline = true
 
-        setupBuiltinScreensaverOverlay()
-
         val density = resources.displayMetrics.density
         val screenWidthPx = resources.displayMetrics.widthPixels
-        val dockInnerWidth = screenWidthPx - (112 * density).toInt()
-        val rowItemWidth = (dockInnerWidth / 6).coerceAtLeast((120 * density).toInt())
+        val screenWidthDp = (screenWidthPx / density).toInt().coerceAtLeast(320)
+
+        // Ancho responsivo para el panel lateral en pantallas pequeñas o ventanas divididas (320dp+)
+        val drawerWidthPx = minOf((410 * density).toInt(), (screenWidthPx * 0.90f).toInt())
+        sideDrawerPanel.layoutParams = sideDrawerPanel.layoutParams.apply {
+            width = drawerWidthPx
+        }
+
+        // El reproductor arranca oculto; solo aparece con música activa y nunca en pantallas ultra pequeñas (< 600dp)
+        isCompactHeader = screenWidthDp < 600
+        miniPlayerBar.visibility = View.GONE
+
+        // Columnas responsivas para allGrid según ancho disponible
+        currentGridSpanCount = when {
+            screenWidthDp < 480 -> 2
+            screenWidthDp < 680 -> 3
+            screenWidthDp < 840 -> 4
+            screenWidthDp < 960 -> 5
+            else -> 6
+        }
+
+        setupBuiltinScreensaverOverlay()
+
+        val dockInnerWidth = (screenWidthPx - (112 * density).toInt()).coerceAtLeast((240 * density).toInt())
+        val dockCols = currentGridSpanCount.coerceIn(2, 6)
+        val rowItemWidth = (dockInnerWidth / dockCols).coerceAtLeast((116 * density).toInt())
 
         mediaAdapter = MediaAdapter(::onMediaClicked, ::onMediaFocused)
         favAdapter = AppAdapter(rowItemWidth, false, ::open, ::showAppOptionsDrawer) { app ->
@@ -237,19 +325,19 @@ class MainActivity : Activity() {
         mediaRow.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false).apply {
             initialPrefetchItemCount = 5
         }
-        mediaRow.setHasFixedSize(true)
+        mediaRow.setHasFixedSize(false)
         mediaRow.adapter = mediaAdapter
         mediaRow.itemAnimator = null
 
         favRow.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false).apply {
             initialPrefetchItemCount = 6
         }
-        favRow.setHasFixedSize(true)
+        favRow.setHasFixedSize(false)
         favRow.adapter = favAdapter
         favRow.itemAnimator = null
 
-        allGrid.layoutManager = GridLayoutManager(this, 6)
-        allGrid.setHasFixedSize(true)
+        allGrid.layoutManager = GridLayoutManager(this, currentGridSpanCount)
+        allGrid.setHasFixedSize(false)
         allGrid.adapter = allAdapter
         allGrid.itemAnimator = null
 
@@ -263,15 +351,23 @@ class MainActivity : Activity() {
             addAction(Intent.ACTION_PACKAGE_CHANGED)
             addDataScheme("package")
         }
-        registerReceiver(pkgReceiver, pkgFilter)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(pkgReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(pkgReceiver, pkgFilter)
+        }
 
         setupHeaderButtons()
+        setupMiniMediaPlayer()
         setupMediaTabs()
         setupCategoryTabs()
-        seedCuratedMedia(advanceVariation = true)
+        seedCuratedMedia(advanceVariation = savedInstanceState == null)
         updateMediaShowcase()
         applyThemeBackground()
         applyAmbientGlow(Color.parseColor("#3B82F6"), force = true)
+        if (restoreExpanded) {
+            setAppsExpanded(true)
+        }
 
         val cachedWeather = prefs.getString("cached_weather", null)
         if (cachedWeather != null) {
@@ -280,12 +376,38 @@ class MainActivity : Activity() {
         }
         fetchLiveWeather()
         fetchMediaArtworkAsync()
+        refreshSystemStatsAsync()
         resetScreensaverIdleTimer()
         mainHandler.removeCallbacks(mediaAutoRotateRunnable)
         mainHandler.postDelayed(mediaAutoRotateRunnable, 180_000L)
 
-        bgExecutor.execute {
+        safeExecute {
             SystemCommandRunner.enableAccessibilityAndDefaultHome(this)
+            refreshSystemStatsAsync()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("saved_media_tab", selectedMediaTab)
+        outState.putString("saved_category", selectedCategory)
+        outState.putBoolean("saved_apps_expanded", isAppsExpanded)
+    }
+
+    private fun safeExecute(block: () -> Unit) {
+        if (!bgExecutor.isShutdown) {
+            try {
+                bgExecutor.execute(block)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun refreshSystemStatsAsync() {
+        safeExecute {
+            cachedFreeRamMb = SystemCommandRunner.getFreeRamMb(this)
+            cachedRamSummary = SystemCommandRunner.getRamAndStorageSummary(this)
+            cachedIsHomeDefault = SystemCommandRunner.isDefaultHomeLauncher(this)
         }
     }
 
@@ -429,10 +551,20 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacks(screensaverIdleRunnable)
         mainHandler.removeCallbacks(screensaverDriftRunnable)
         mainHandler.removeCallbacks(mediaAutoRotateRunnable)
+        mainHandler.removeCallbacks(mediaSessionPollRunnable)
+        pendingPowerRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingPowerRunnable = null
+        MediaSessionBridgeService.unregisterListener(mediaSessionListener)
+        try {
+            activeDialog?.dismiss()
+            activeDialog = null
+        } catch (_: Exception) {
+        }
         try {
             unregisterReceiver(pkgReceiver)
         } catch (_: Exception) {
         }
+        bgExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -440,6 +572,8 @@ class MainActivity : Activity() {
         super.onPause()
         mainHandler.removeCallbacks(screensaverIdleRunnable)
         mainHandler.removeCallbacks(mediaAutoRotateRunnable)
+        mainHandler.removeCallbacks(mediaSessionPollRunnable)
+        MediaSessionBridgeService.unregisterListener(mediaSessionListener)
         if (isScreensaverActive) {
             stopBuiltinScreensaver()
         }
@@ -582,6 +716,246 @@ class MainActivity : Activity() {
         settingsPill.setOnClickListener {
             showUnifiedSettingsDrawer()
         }
+    }
+
+    private fun setupMiniMediaPlayer() {
+        playerArt.clipToOutline = true
+
+        playerTrackBtn.setOnFocusChangeListener { v, focused ->
+            val s = if (focused) 1.04f else 1f
+            v.animate().scaleX(s).scaleY(s).setDuration(100).start()
+            if (focused && !isDrawerOpen) {
+                if (isAppsExpanded) setAppsExpanded(false)
+                val snap = MediaSessionBridgeService.getLatestSnapshot()
+                spotlightStatus.text = if (snap != null) {
+                    "🎵 ${snap.appDisplayName}: ${snap.title} — ${snap.artist} • OK: Abrir app o cambiar reproductor"
+                } else {
+                    "🎵 Reproductor Universal (Spotify, SoundCloud, YouTube Music) • Pulsa OK para elegir plataforma"
+                }
+            }
+        }
+
+        val controlFocusListener = View.OnFocusChangeListener { v, focused ->
+            val s = if (focused) 1.12f else 1f
+            v.animate().scaleX(s).scaleY(s).setDuration(100).start()
+            updatePlayerButtonIconTint(v as ImageView, focused)
+            if (focused && !isDrawerOpen) {
+                if (isAppsExpanded) setAppsExpanded(false)
+                spotlightStatus.text = when (v.id) {
+                    R.id.playerPrevBtn -> "⏮ Canción anterior (Spotify / SoundCloud / Reproductor activo)"
+                    R.id.playerPlayPauseBtn -> "⏯ Reproducir o Pausar música en segundo plano"
+                    R.id.playerNextBtn -> "⏭ Siguiente canción (Spotify / SoundCloud / Reproductor activo)"
+                    else -> ""
+                }
+            }
+        }
+
+        playerPrevBtn.onFocusChangeListener = controlFocusListener
+        playerPlayPauseBtn.onFocusChangeListener = controlFocusListener
+        playerNextBtn.onFocusChangeListener = controlFocusListener
+
+        playerTrackBtn.setOnClickListener {
+            showMusicPlayerDrawer()
+        }
+        playerPrevBtn.setOnClickListener {
+            MediaSessionBridgeService.skipToPrevious(this)
+            mainHandler.postDelayed({ MediaSessionBridgeService.refreshSessions(this) }, 350L)
+        }
+        playerPlayPauseBtn.setOnClickListener {
+            val snap = MediaSessionBridgeService.getLatestSnapshot()
+            if (snap == null && !MediaSessionBridgeService.isNotificationAccessGranted(this)) {
+                showMusicPlayerDrawer()
+            } else {
+                MediaSessionBridgeService.togglePlayPause(this)
+                mainHandler.postDelayed({ MediaSessionBridgeService.refreshSessions(this) }, 350L)
+            }
+        }
+        playerNextBtn.setOnClickListener {
+            MediaSessionBridgeService.skipToNext(this)
+            mainHandler.postDelayed({ MediaSessionBridgeService.refreshSessions(this) }, 350L)
+        }
+
+        renderMiniPlayerSnapshot(MediaSessionBridgeService.getLatestSnapshot())
+    }
+
+    private fun updatePlayerButtonIconTint(btn: ImageView, focused: Boolean) {
+        val tint = if (isLightThemeActive) {
+            if (focused) Color.WHITE else Color.parseColor("#0F172A")
+        } else {
+            if (focused) Color.parseColor("#0F172A") else Color.WHITE
+        }
+        btn.setColorFilter(tint)
+    }
+
+    private fun renderMiniPlayerSnapshot(snapshot: NowPlayingSnapshot?) {
+        val density = resources.displayMetrics.density
+        if (snapshot != null && !isCompactHeader) {
+            if (miniPlayerBar.visibility != View.VISIBLE) {
+                // Mostrar reproductor en fila 2 sin ocultar nunca el saludo ni la fecha
+                spotlightStatus.visibility = View.GONE
+                miniPlayerBar.alpha = 0f
+                miniPlayerBar.visibility = View.VISIBLE
+                miniPlayerBar.animate().alpha(1f).setDuration(180L).start()
+            }
+            playerTitle.text = snapshot.title
+            playerSubtitle.text = "${snapshot.appDisplayName} • ${snapshot.artist}"
+            playerPlayPauseBtn.setImageResource(
+                if (snapshot.isPlaying) R.drawable.ic_pause else R.drawable.ic_play
+            )
+            val art = snapshot.artwork
+            if (art != null && !art.isRecycled) {
+                playerArt.setPadding(0, 0, 0, 0)
+                playerArt.colorFilter = null
+                playerArt.setImageBitmap(art)
+            } else {
+                val pad = (5 * density).toInt()
+                playerArt.setPadding(pad, pad, pad, pad)
+                playerArt.setImageResource(R.drawable.ic_music)
+                playerArt.setColorFilter(if (isLightThemeActive) Color.parseColor("#0F172A") else Color.parseColor("#4ADE80"))
+            }
+            updatePlayerButtonIconTint(playerPrevBtn, playerPrevBtn.isFocused)
+            updatePlayerButtonIconTint(playerPlayPauseBtn, playerPlayPauseBtn.isFocused)
+            updatePlayerButtonIconTint(playerNextBtn, playerNextBtn.isFocused)
+        } else {
+            // Ocultar por completo el reproductor cuando no hay ninguna app multimedia activa
+            val hadFocusInsidePlayer = window.currentFocus?.let { current ->
+                current === playerTrackBtn ||
+                    current === playerPrevBtn ||
+                    current === playerPlayPauseBtn ||
+                    current === playerNextBtn
+            } == true
+            miniPlayerBar.animate().cancel()
+            miniPlayerBar.visibility = View.GONE
+            spotlightStatus.visibility = View.VISIBLE
+            if (hadFocusInsidePlayer) {
+                getActiveMediaTabView().requestFocus()
+            }
+        }
+    }
+
+    private fun showMusicPlayerDrawer() {
+        val snap = MediaSessionBridgeService.getLatestSnapshot()
+        val notifGranted = MediaSessionBridgeService.isNotificationAccessGranted(this)
+        val installed = cachedRawApps.orEmpty()
+        val options = mutableListOf<DrawerOption>()
+
+        if (snap != null) {
+            options.add(
+                DrawerOption(
+                    iconRes = if (snap.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                    title = if (snap.isPlaying) "Pausar: ${snap.title}" else "Reproducir: ${snap.title}",
+                    subtitle = "${snap.appDisplayName} • ${snap.artist}",
+                    badge = if (snap.isPlaying) "SONANDO" else "PAUSADO",
+                    badgeColor = Color.parseColor("#4ADE80"),
+                    iconTint = Color.parseColor("#4ADE80")
+                ) {
+                    MediaSessionBridgeService.togglePlayPause(this)
+                    mainHandler.postDelayed({
+                        if (!isFinishing && !isDestroyed) showMusicPlayerDrawer()
+                    }, 350L)
+                }
+            )
+
+            val activeApp = installed.firstOrNull { it.pkg == snap.packageName }
+            if (activeApp != null) {
+                options.add(
+                    DrawerOption(
+                        iconRes = R.drawable.ic_music,
+                        title = "Abrir ${snap.appDisplayName}",
+                        subtitle = "Ir a la pantalla completa de ${snap.appDisplayName}",
+                        badge = "ABRIR",
+                        badgeColor = Color.parseColor("#38BDF8"),
+                        iconTint = Color.parseColor("#38BDF8")
+                    ) {
+                        closeSideDrawer()
+                        open(activeApp)
+                    }
+                )
+            }
+        }
+
+        if (!notifGranted) {
+            options.add(
+                DrawerOption(
+                    iconRes = R.drawable.ic_check,
+                    title = "⚡ Activar Detección en Vivo (Carátula y Canción Actual)",
+                    subtitle = "Habilita la lectura automática de Spotify, SoundCloud y todos tus reproductores",
+                    badge = "ACTIVAR",
+                    badgeColor = Color.parseColor("#FBBF24"),
+                    iconTint = Color.parseColor("#FBBF24")
+                ) {
+                    drawerHeaderSubtitle.text = "Habilitando puente de sesiones multimedia..."
+                    safeExecute {
+                        SystemCommandRunner.enableAccessibilityAndDefaultHome(this)
+                        mainHandler.post {
+                            if (isFinishing || isDestroyed) return@post
+                            MediaSessionBridgeService.refreshSessions(this)
+                            if (MediaSessionBridgeService.isNotificationAccessGranted(this)) {
+                                showMusicPlayerDrawer()
+                                Toast.makeText(this, "¡Reproductor universal sincronizado!", Toast.LENGTH_SHORT).show()
+                            } else {
+                                closeSideDrawer()
+                                openFirstAvailableIntent(
+                                    Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"),
+                                    Intent(Settings.ACTION_SETTINGS)
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        }
+
+        val musicKeywords = listOf(
+            Triple(listOf("spotify"), "Spotify", Color.parseColor("#22C55E")),
+            Triple(listOf("soundcloud"), "SoundCloud", Color.parseColor("#F97316")),
+            Triple(listOf("tvmusic", "youtube.music"), "YouTube Music", Color.parseColor("#EF4444")),
+            Triple(listOf("deezer"), "Deezer", Color.parseColor("#A855F7")),
+            Triple(listOf("tidal"), "TIDAL", Color.parseColor("#38BDF8")),
+            Triple(listOf("vlc", "kodi", "plex", "music", "audio"), "Otro Reproductor", Color.parseColor("#60A5FA"))
+        )
+
+        val addedPkgs = HashSet<String>()
+        for ((kws, labelHint, tint) in musicKeywords) {
+            val matches = installed.filter { app ->
+                val p = app.pkg.lowercase()
+                val l = app.label.lowercase()
+                app.pkg !in addedPkgs && kws.any { kw -> p.contains(kw) || l.contains(kw) }
+            }
+            for (app in matches) {
+                addedPkgs.add(app.pkg)
+                options.add(
+                    DrawerOption(
+                        iconRes = R.drawable.ic_music,
+                        title = "Iniciar ${app.label}",
+                        subtitle = "Reproducir música en segundo plano compatible con el panel de inicio ($labelHint)",
+                        badge = "MÚSICA",
+                        badgeColor = tint,
+                        iconTint = tint
+                    ) {
+                        closeSideDrawer()
+                        open(app)
+                    }
+                )
+            }
+        }
+
+        options.add(
+            DrawerOption(
+                iconRes = R.drawable.ic_arrow_left,
+                title = "Cerrar panel",
+                subtitle = "Volver a la pantalla de inicio"
+            ) {
+                closeSideDrawer()
+            }
+        )
+
+        openSideDrawer(
+            title = snap?.title ?: "Reproductor Universal",
+            subtitle = snap?.let { "${it.appDisplayName} • ${it.artist}" }
+                ?: "Compatible con Spotify, SoundCloud, YouTube Music y cualquier app con MediaSession",
+            options = options
+        )
     }
 
     private fun openNetworkSettings() {
@@ -813,7 +1187,7 @@ class MainActivity : Activity() {
         val density = resources.displayMetrics.density
         if (expanded) {
             pullDownHint.visibility = View.GONE
-            exploreSection.visibility = View.GONE
+            mediaRow.visibility = View.GONE
             appsDrawerSection.visibility = View.VISIBLE
 
             dockContainer.translationY = 48f * density
@@ -835,12 +1209,12 @@ class MainActivity : Activity() {
                 .start()
         } else {
             appsDrawerSection.visibility = View.GONE
-            exploreSection.visibility = View.VISIBLE
+            mediaRow.visibility = View.VISIBLE
             pullDownHint.visibility = View.VISIBLE
 
-            exploreSection.alpha = 0f
-            exploreSection.translationY = -28f * density
-            exploreSection.animate()
+            mediaRow.alpha = 0f
+            mediaRow.translationY = -28f * density
+            mediaRow.animate()
                 .alpha(1f)
                 .translationY(0f)
                 .setDuration(200L)
@@ -907,26 +1281,27 @@ class MainActivity : Activity() {
             MediaItem("reacher", "Reacher", "Serie • Acción & Suspenso • Prime Video", "TOP ACCIÓN", "SERIES", "", false, Color.parseColor("#1E3A8A"), Color.parseColor("#0F172A"))
         )
 
-        mediaCatalog.clear()
-        val categories = listOf("EXPLORE", "MOVIES", "SHOWS", "SERIES")
-        for ((catIdx, cat) in categories.withIndex()) {
-            val catItems = rawPool.filter { it.category == cat }
-            if (catItems.isEmpty()) continue
-            val offset = (shift + catIdx) % catItems.size
-            val rotated = catItems.drop(offset) + catItems.take(offset)
-            // Mostrar 6 tarjetas por pestaña: la primera siempre como Hero 16:9 y las 5 siguientes como pósters 2:3
-            for ((index, baseItem) in rotated.take(6).withIndex()) {
-                val isWide = index == 0
-                val cacheKey = "${baseItem.id}_${if (isWide) "wide" else "poster"}"
-                val memBmp = synchronized(bitmapCache) { bitmapCache[cacheKey] }
-                mediaCatalog.add(
-                    baseItem.copy(
-                        id = cacheKey,
-                        isHeroWide = isWide,
-                        tag = if (isWide) "DESTACADO • ${baseItem.tag}" else baseItem.tag,
-                        bitmap = memBmp
+        synchronized(mediaCatalogLock) {
+            mediaCatalog.clear()
+            val categories = listOf("EXPLORE", "MOVIES", "SHOWS", "SERIES")
+            for ((catIdx, cat) in categories.withIndex()) {
+                val catItems = rawPool.filter { it.category == cat }
+                if (catItems.isEmpty()) continue
+                val offset = (shift + catIdx) % catItems.size
+                val rotated = catItems.drop(offset) + catItems.take(offset)
+                for ((index, baseItem) in rotated.take(6).withIndex()) {
+                    val isWide = index == 0
+                    val cacheKey = "${baseItem.id}_${if (isWide) "wide" else "poster"}"
+                    val memBmp = synchronized(bitmapCache) { bitmapCache.get(cacheKey) }
+                    mediaCatalog.add(
+                        baseItem.copy(
+                            id = cacheKey,
+                            isHeroWide = isWide,
+                            tag = if (isWide) "DESTACADO • ${baseItem.tag}" else baseItem.tag,
+                            bitmap = memBmp
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -939,8 +1314,24 @@ class MainActivity : Activity() {
     }
 
     private fun updateMediaShowcase() {
-        val filtered = mediaCatalog.filter { it.category == selectedMediaTab }
+        val filtered = synchronized(mediaCatalogLock) {
+            mediaCatalog.filter { it.category == selectedMediaTab }
+        }
         mediaAdapter.submit(filtered)
+    }
+
+    private fun sanitizeCacheFileName(rawId: String): String {
+        return rawId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80).ifBlank { "media_item" }
+    }
+
+    private fun ensureHttpsUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return ""
+        return when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.substring(7)
+            else -> ""
+        }
     }
 
     private fun fetchMediaArtworkAsync() {
@@ -949,33 +1340,49 @@ class MainActivity : Activity() {
             inPreferredConfig = Bitmap.Config.RGB_565
         }
 
-        bgExecutor.execute {
-            for (item in mediaCatalog.toList()) {
-                val memCached = synchronized(bitmapCache) { bitmapCache[item.id] }
-                if (memCached != null) {
-                    item.bitmap = memCached
+        val snapshotList = synchronized(mediaCatalogLock) { mediaCatalog.toList() }
+
+        safeExecute {
+            for (item in snapshotList) {
+                val memCached = synchronized(bitmapCache) { bitmapCache.get(item.id) }
+                if (memCached != null && !memCached.isRecycled) {
+                    synchronized(mediaCatalogLock) {
+                        mediaCatalog.find { it.id == item.id }?.bitmap = memCached
+                    }
                     continue
                 }
 
-                val diskFile = File(cacheDir, "${item.id}.jpg")
-                if (diskFile.exists() && diskFile.length() > 500) {
+                val safeName = sanitizeCacheFileName(item.id)
+                val diskFile = File(cacheDir, "$safeName.jpg")
+                if (diskFile.canonicalPath.startsWith(cacheDir.canonicalPath) &&
+                    diskFile.exists() && diskFile.length() > 500
+                ) {
                     val diskBmp = BitmapFactory.decodeFile(diskFile.absolutePath, decodeOpts)
                     if (diskBmp != null) {
-                        synchronized(bitmapCache) { bitmapCache[item.id] = diskBmp }
-                        item.bitmap = diskBmp
-                        mainHandler.post { mediaAdapter.notifyArtworkLoaded(item.id) }
+                        synchronized(bitmapCache) { bitmapCache.put(item.id, diskBmp) }
+                        synchronized(mediaCatalogLock) {
+                            mediaCatalog.find { it.id == item.id }?.bitmap = diskBmp
+                        }
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed) {
+                                mediaAdapter.notifyArtworkLoaded(item.id)
+                            }
+                        }
                         continue
                     }
                 }
 
+                var conn: HttpURLConnection? = null
                 try {
-                    val resolvedUrl = resolveLiveArtworkUrl(item)
+                    val resolvedUrl = ensureHttpsUrl(resolveLiveArtworkUrl(item))
                     if (resolvedUrl.isNotBlank()) {
-                        val conn = URL(resolvedUrl).openConnection() as HttpURLConnection
-                        conn.connectTimeout = 4000
-                        conn.readTimeout = 4000
+                        conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
+                            instanceFollowRedirects = true
+                            connectTimeout = 4000
+                            readTimeout = 4000
+                        }
                         if (conn.responseCode == 200) {
-                            val rawBytes = conn.inputStream.readBytes()
+                            val rawBytes = conn.inputStream.use { it.readBytes() }
                             val rawBmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
                             if (rawBmp != null) {
                                 val targetW = if (item.isHeroWide) 420 else 210
@@ -983,23 +1390,30 @@ class MainActivity : Activity() {
                                 val scaled = scaleCenterCrop(rawBmp, targetW, targetH)
                                 if (scaled !== rawBmp) rawBmp.recycle()
 
-                                try {
-                                    FileOutputStream(diskFile).use { out ->
-                                        scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                if (diskFile.canonicalPath.startsWith(cacheDir.canonicalPath)) {
+                                    try {
+                                        FileOutputStream(diskFile).use { out ->
+                                            scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                        }
+                                    } catch (_: Exception) {
                                     }
-                                } catch (_: Exception) {
                                 }
 
-                                synchronized(bitmapCache) { bitmapCache[item.id] = scaled }
-                                item.bitmap = scaled
+                                synchronized(bitmapCache) { bitmapCache.put(item.id, scaled) }
+                                synchronized(mediaCatalogLock) {
+                                    mediaCatalog.find { it.id == item.id }?.bitmap = scaled
+                                }
                                 mainHandler.post {
-                                    mediaAdapter.notifyArtworkLoaded(item.id)
+                                    if (!isFinishing && !isDestroyed) {
+                                        mediaAdapter.notifyArtworkLoaded(item.id)
+                                    }
                                 }
                             }
                         }
-                        conn.disconnect()
                     }
                 } catch (_: Exception) {
+                } finally {
+                    conn?.disconnect()
                 }
             }
         }
@@ -1016,71 +1430,83 @@ class MainActivity : Activity() {
     private fun resolveLiveArtworkUrl(item: MediaItem): String {
         val query = URLEncoder.encode(item.title, "UTF-8")
         if (item.category == "MOVIES") {
+            var conn: HttpURLConnection? = null
             try {
                 val api = "https://itunes.apple.com/search?term=$query&media=movie&entity=movie&limit=1"
-                val conn = URL(api).openConnection() as HttpURLConnection
-                conn.connectTimeout = 3500
-                conn.readTimeout = 3500
+                conn = (URL(api).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                }
                 if (conn.responseCode == 200) {
-                    val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                    val body = conn.inputStream.use { it.bufferedReader().readText() }
+                    val json = JSONObject(body)
                     val results = json.optJSONArray("results")
                     if (results != null && results.length() > 0) {
                         val art100 = results.getJSONObject(0).optString("artworkUrl100", "")
                         if (art100.isNotBlank()) {
-                            conn.disconnect()
-                            return art100.replace("100x100bb", if (item.isHeroWide) "600x340bb" else "300x450bb")
+                            return ensureHttpsUrl(
+                                art100.replace("100x100bb", if (item.isHeroWide) "600x340bb" else "300x450bb")
+                            )
                         }
                     }
                 }
-                conn.disconnect()
             } catch (_: Exception) {
+            } finally {
+                conn?.disconnect()
             }
         }
 
+        var conn: HttpURLConnection? = null
+        var showId = -1
+        var posterUrl = ""
         try {
             val api = "https://api.tvmaze.com/singlesearch/shows?q=$query"
-            val conn = URL(api).openConnection() as HttpURLConnection
-            conn.connectTimeout = 3500
-            conn.readTimeout = 3500
+            conn = (URL(api).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3500
+                readTimeout = 3500
+            }
             if (conn.responseCode == 200) {
-                val showJson = JSONObject(conn.inputStream.bufferedReader().readText())
-                val showId = showJson.optInt("id", -1)
-                val posterUrl = showJson.optJSONObject("image")?.optString("medium")
+                val body = conn.inputStream.use { it.bufferedReader().readText() }
+                val showJson = JSONObject(body)
+                showId = showJson.optInt("id", -1)
+                posterUrl = showJson.optJSONObject("image")?.optString("medium")
                     ?: showJson.optJSONObject("image")?.optString("original")
                     ?: ""
-                conn.disconnect()
-
-                if (item.isHeroWide && showId > 0) {
-                    try {
-                        val imgConn = URL("https://api.tvmaze.com/shows/$showId/images").openConnection() as HttpURLConnection
-                        imgConn.connectTimeout = 3000
-                        imgConn.readTimeout = 3000
-                        if (imgConn.responseCode == 200) {
-                            val arr = JSONArray(imgConn.inputStream.bufferedReader().readText())
-                            for (i in 0 until arr.length()) {
-                                val obj = arr.getJSONObject(i)
-                                if (obj.optString("type") == "background") {
-                                    val res = obj.optJSONObject("resolutions")
-                                    val bgUrl = res?.optJSONObject("medium")?.optString("url")
-                                        ?: res?.optJSONObject("original")?.optString("url")
-                                    if (!bgUrl.isNullOrBlank()) {
-                                        imgConn.disconnect()
-                                        return bgUrl
-                                    }
-                                }
-                            }
-                        }
-                        imgConn.disconnect()
-                    } catch (_: Exception) {
-                    }
-                }
-                if (posterUrl.isNotBlank()) return posterUrl
-            } else {
-                conn.disconnect()
             }
         } catch (_: Exception) {
+        } finally {
+            conn?.disconnect()
         }
-        return item.imageUrl
+
+        if (item.isHeroWide && showId > 0) {
+            var imgConn: HttpURLConnection? = null
+            try {
+                imgConn = (URL("https://api.tvmaze.com/shows/$showId/images").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                }
+                if (imgConn.responseCode == 200) {
+                    val body = imgConn.inputStream.use { it.bufferedReader().readText() }
+                    val arr = JSONArray(body)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        if (obj.optString("type") == "background") {
+                            val res = obj.optJSONObject("resolutions")
+                            val bgUrl = res?.optJSONObject("medium")?.optString("url")
+                                ?: res?.optJSONObject("original")?.optString("url")
+                            if (!bgUrl.isNullOrBlank()) {
+                                return ensureHttpsUrl(bgUrl)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                imgConn?.disconnect()
+            }
+        }
+        if (posterUrl.isNotBlank()) return ensureHttpsUrl(posterUrl)
+        return ensureHttpsUrl(item.imageUrl)
     }
 
     private fun onMediaFocused(item: MediaItem) {
@@ -1251,16 +1677,19 @@ class MainActivity : Activity() {
             focusDockFirstItem()
         }
 
+        val slidePx = sideDrawerPanel.layoutParams.width.takeIf { it > 0 }?.toFloat() ?: (410f * density)
         sideDrawerOverlay.animate().alpha(0f).setDuration(150L).withLayer().start()
         sideDrawerPanel.animate()
-            .translationX(410f * density)
+            .translationX(slidePx)
             .setDuration(160L)
             .withLayer()
             .withEndAction {
+                if (isFinishing || isDestroyed) return@withEndAction
                 sideDrawerOverlay.visibility = View.GONE
                 mainContentColumn.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 val restored = viewToRestoreFocus
-                if (window.currentFocus == null || isDescendantOf(window.currentFocus!!, drawerList)) {
+                val currentFocusSnapshot = window.currentFocus
+                if (currentFocusSnapshot == null || isDescendantOf(currentFocusSnapshot, drawerList)) {
                     if (restored != null && restored.isShown) {
                         restored.requestFocus()
                     } else {
@@ -1272,6 +1701,7 @@ class MainActivity : Activity() {
     }
 
     private fun showUnifiedSettingsDrawer() {
+        refreshSystemStatsAsync()
         val currentTheme = prefs.getInt("theme_mode", 1)
         val themeNames = arrayOf(
             "Tema Claro",
@@ -1286,12 +1716,12 @@ class MainActivity : Activity() {
             "Gris Titanio"
         )
         val isAccActive = LauncherAccessibilityService.isEnabled(this)
-        val isHomeDefault = SystemCommandRunner.isDefaultHomeLauncher(this)
+        val isHomeDefault = cachedIsHomeDefault
         val ssTimeout = prefs.getInt("screensaver_timeout_min", 5)
         val ssBadge = if (ssTimeout > 0) "ACTIVO (${ssTimeout}m)" else "OFF"
         val batteryOk = SystemCommandRunner.isBatteryOptimizationIgnored(this)
         val allPermsOk = isAccActive && batteryOk
-        val freeRamMb = SystemCommandRunner.getFreeRamMb(this)
+        val freeRamMb = cachedFreeRamMb
 
         val options = listOf(
             // 1) APAGADO
@@ -1596,8 +2026,9 @@ class MainActivity : Activity() {
      * Panel de Rendimiento, Memoria RAM, Caché y Cierre de Aplicaciones en Segundo Plano.
      */
     private fun showPerformanceDrawer() {
-        val liveSummary = SystemCommandRunner.getRamAndStorageSummary(this)
-        val allPkgs = getAppsCached().map { it.pkg }
+        refreshSystemStatsAsync()
+        val liveSummary = cachedRamSummary
+        val allPkgs = cachedRawApps.orEmpty().map { it.pkg }
 
         val options = listOf(
             DrawerOption(
@@ -1615,18 +2046,31 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#4ADE80"),
                 iconTint = Color.parseColor("#4ADE80")
             ) {
+                if (!isHeavyTaskRunning.compareAndSet(false, true)) {
+                    Toast.makeText(this, "Ya hay una optimización en curso...", Toast.LENGTH_SHORT).show()
+                    return@DrawerOption
+                }
                 drawerHeaderTitle.text = "Optimizando Sistema..."
                 drawerHeaderSubtitle.text = "Iniciando limpieza profunda de RAM y caché..."
-                bgExecutor.execute {
-                    val result = SystemCommandRunner.runTurboBoostAll(this, allPkgs) { stepMsg ->
-                        mainHandler.post {
-                            drawerHeaderSubtitle.text = stepMsg
+                safeExecute {
+                    try {
+                        val result = SystemCommandRunner.runTurboBoostAll(this, allPkgs) { stepMsg ->
+                            mainHandler.post {
+                                if (!isFinishing && !isDestroyed) {
+                                    drawerHeaderSubtitle.text = stepMsg
+                                }
+                            }
                         }
-                    }
-                    mainHandler.post {
-                        drawerHeaderTitle.text = "Rendimiento y RAM"
-                        drawerHeaderSubtitle.text = result
-                        Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+                        refreshSystemStatsAsync()
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed) {
+                                drawerHeaderTitle.text = "Rendimiento y RAM"
+                                drawerHeaderSubtitle.text = result
+                                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    } finally {
+                        isHeavyTaskRunning.set(false)
                     }
                 }
             },
@@ -1638,12 +2082,20 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#38BDF8"),
                 iconTint = Color.parseColor("#38BDF8")
             ) {
+                if (!isHeavyTaskRunning.compareAndSet(false, true)) return@DrawerOption
                 drawerHeaderSubtitle.text = "Cerrando aplicaciones en segundo plano y liberando RAM..."
-                bgExecutor.execute {
-                    val msg = SystemCommandRunner.optimizeRamAndCloseBackgroundApps(this, allPkgs)
-                    mainHandler.post {
-                        drawerHeaderSubtitle.text = msg
-                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                safeExecute {
+                    try {
+                        val msg = SystemCommandRunner.optimizeRamAndCloseBackgroundApps(this, allPkgs)
+                        refreshSystemStatsAsync()
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed) {
+                                drawerHeaderSubtitle.text = msg
+                                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } finally {
+                        isHeavyTaskRunning.set(false)
                     }
                 }
             },
@@ -1655,12 +2107,20 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#FBBF24"),
                 iconTint = Color.parseColor("#FBBF24")
             ) {
+                if (!isHeavyTaskRunning.compareAndSet(false, true)) return@DrawerOption
                 drawerHeaderSubtitle.text = "Eliminando caché de todas las aplicaciones instaladas..."
-                bgExecutor.execute {
-                    val msg = SystemCommandRunner.clearAllAppsCache(this)
-                    mainHandler.post {
-                        drawerHeaderSubtitle.text = msg
-                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                safeExecute {
+                    try {
+                        val msg = SystemCommandRunner.clearAllAppsCache(this)
+                        refreshSystemStatsAsync()
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed) {
+                                drawerHeaderSubtitle.text = msg
+                                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } finally {
+                        isHeavyTaskRunning.set(false)
                     }
                 }
             },
@@ -1682,7 +2142,7 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#C084FC"),
                 iconTint = Color.parseColor("#C084FC")
             ) {
-                bgExecutor.execute {
+                safeExecute {
                     try {
                         Settings.Global.putFloat(contentResolver, Settings.Global.WINDOW_ANIMATION_SCALE, 0.5f)
                         Settings.Global.putFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 0.5f)
@@ -1695,7 +2155,9 @@ class MainActivity : Activity() {
                             "settings put global animator_duration_scale 0.5"
                     )
                     mainHandler.post {
-                        drawerHeaderSubtitle.text = "Animaciones del sistema ajustadas a 0.5x (Ultra Fluido)."
+                        if (!isFinishing && !isDestroyed) {
+                            drawerHeaderSubtitle.text = "Animaciones del sistema ajustadas a 0.5x (Ultra Fluido)."
+                        }
                     }
                 }
             },
@@ -1707,7 +2169,7 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#34D399"),
                 iconTint = Color.parseColor("#34D399")
             ) {
-                bgExecutor.execute {
+                safeExecute {
                     try {
                         Settings.Global.putFloat(contentResolver, Settings.Global.WINDOW_ANIMATION_SCALE, 0.0f)
                         Settings.Global.putFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 0.0f)
@@ -1720,7 +2182,9 @@ class MainActivity : Activity() {
                             "settings put global animator_duration_scale 0.0"
                     )
                     mainHandler.post {
-                        drawerHeaderSubtitle.text = "Modo Instantáneo 0.0x activado (cero consumo de GPU en transiciones)."
+                        if (!isFinishing && !isDestroyed) {
+                            drawerHeaderSubtitle.text = "Modo Instantáneo 0.0x activado (cero consumo de GPU en transiciones)."
+                        }
                     }
                 }
             },
@@ -1732,11 +2196,18 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#60A5FA"),
                 iconTint = Color.parseColor("#60A5FA")
             ) {
+                if (!isHeavyTaskRunning.compareAndSet(false, true)) return@DrawerOption
                 drawerHeaderSubtitle.text = "Compilando aplicaciones en modo speed-profile (puede tardar unos segundos)..."
-                bgExecutor.execute {
-                    SystemCommandRunner.execShellCommand("cmd package compile -m speed-profile -a", timeoutMs = 15000)
-                    mainHandler.post {
-                        drawerHeaderSubtitle.text = "¡Todas las aplicaciones fueron optimizadas con speed-profile!"
+                safeExecute {
+                    try {
+                        SystemCommandRunner.execShellCommand("cmd package compile -m speed-profile -a", timeoutMs = 15000)
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed) {
+                                drawerHeaderSubtitle.text = "¡Todas las aplicaciones fueron optimizadas con speed-profile!"
+                            }
+                        }
+                    } finally {
+                        isHeavyTaskRunning.set(false)
                     }
                 }
             }
@@ -1750,7 +2221,7 @@ class MainActivity : Activity() {
     }
 
     private fun showForceStopAppsDrawer() {
-        val apps = getAppsCached()
+        val apps = cachedRawApps.orEmpty()
         val options = mutableListOf<DrawerOption>()
         options.add(
             DrawerOption(
@@ -1772,8 +2243,9 @@ class MainActivity : Activity() {
                     badgeColor = Color.parseColor("#FCA5A5"),
                     iconTint = Color.parseColor("#F87171")
                 ) {
+                    if (!SystemCommandRunner.isValidPackageName(app.pkg)) return@DrawerOption
                     drawerHeaderSubtitle.text = "Cerrando ${app.label} y liberando su memoria..."
-                    bgExecutor.execute {
+                    safeExecute {
                         try {
                             val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
                             am?.killBackgroundProcesses(app.pkg)
@@ -1781,8 +2253,11 @@ class MainActivity : Activity() {
                         }
                         SystemCommandRunner.execShellCommand("am force-stop ${app.pkg}; pm trim-caches 999G")
                         val freeMb = SystemCommandRunner.getFreeRamMb(this)
+                        cachedFreeRamMb = freeMb
                         mainHandler.post {
-                            drawerHeaderSubtitle.text = "✓ ${app.label} cerrada por completo • RAM Libre: ${freeMb} MB"
+                            if (!isFinishing && !isDestroyed) {
+                                drawerHeaderSubtitle.text = "✓ ${app.label} cerrada por completo • RAM Libre: ${freeMb} MB"
+                            }
                         }
                     }
                 }
@@ -1800,12 +2275,40 @@ class MainActivity : Activity() {
      * Panel unificado para controlar dispositivos Nexxt Home (Ampolletas, Interruptores Inteligentes
      * y Cámaras Wi-Fi) a través de Google Home / Google Assistant en el TV, además de Home Assistant.
      */
+    private fun showSafeDialog(builder: AlertDialog.Builder) {
+        if (isFinishing || isDestroyed) return
+        try {
+            activeDialog?.dismiss()
+            activeDialog = builder.create().also { it.show() }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun isValidHomeAssistantBaseUrl(rawUrl: String): Boolean {
+        return try {
+            val uri = URI(rawUrl.trim())
+            val scheme = uri.scheme?.lowercase() ?: return false
+            if (scheme != "https" && scheme != "http") return false
+            val host = uri.host?.lowercase() ?: return false
+            if (host == "127.0.0.1" || host == "localhost" || host == "::1") return false
+            val port = uri.port
+            if (port == 5039 || port == 5555) return false
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun sanitizeWebhookId(rawHook: String): String {
+        return rawHook.trim().replace(Regex("[^a-zA-Z0-9_-]"), "")
+    }
+
     private fun showHomeAssistantDrawer() {
         val lightName = prefs.getString("nexxt_light_name", "las luces") ?: "las luces"
         val switchName = prefs.getString("nexxt_switch_name", "el interruptor") ?: "el interruptor"
         val cameraName = prefs.getString("nexxt_camera_name", "la cámara") ?: "la cámara"
-        val haUrl = prefs.getString("ha_url", "http://homeassistant.local:8123") ?: "http://homeassistant.local:8123"
-        val autoEvents = prefs.getBoolean("ha_auto_events", true)
+        val haUrl = SecureVault.getSecret(this, "ha_url", "https://homeassistant.local:8123")
+        val autoEvents = prefs.getBoolean("ha_auto_events", false)
 
         val options = mutableListOf(
             DrawerOption(
@@ -1847,7 +2350,9 @@ class MainActivity : Activity() {
             ) {
                 closeSideDrawer()
                 SystemCommandRunner.sendGoogleHomeAssistantCommand(this, "Poner $lightName al 20 por ciento")
-                triggerHomeAssistantWebhook("fasthometv_modo_cine", "Modo Cine")
+                if (autoEvents) {
+                    triggerHomeAssistantWebhook("fasthometv_modo_cine", "Modo Cine")
+                }
             },
             DrawerOption(
                 iconRes = R.drawable.ic_palette,
@@ -1919,7 +2424,7 @@ class MainActivity : Activity() {
             DrawerOption(
                 iconRes = R.drawable.ic_check,
                 title = if (autoEvents) "🤖 Eventos Automáticos TV → Home Assistant: SÍ" else "🤖 Eventos Automáticos TV → Home Assistant: NO",
-                subtitle = "Servidor opcional Home Assistant: $haUrl",
+                subtitle = "Desactivado por defecto por privacidad • Servidor: $haUrl",
                 badge = if (autoEvents) "AUTO ON" else "AUTO OFF",
                 badgeColor = if (autoEvents) Color.parseColor("#4ADE80") else Color.parseColor("#F87171"),
                 iconTint = if (autoEvents) Color.parseColor("#4ADE80") else Color.parseColor("#F87171")
@@ -1929,8 +2434,8 @@ class MainActivity : Activity() {
             },
             DrawerOption(
                 iconRes = R.drawable.ic_settings,
-                title = "Configurar Servidor Home Assistant (Opcional)",
-                subtitle = "Para usuarios avanzados con servidor local Home Assistant ($haUrl)",
+                title = "Configurar Servidor Home Assistant HTTPS (Opcional)",
+                subtitle = "Cifrado en Android Keystore ($haUrl)",
                 badge = "WEBHOOK",
                 iconTint = Color.parseColor("#94A3B8")
             ) {
@@ -1948,10 +2453,12 @@ class MainActivity : Activity() {
     private fun showNexxtDeviceNamesDialog() {
         val density = resources.displayMetrics.density
         val pad = (20 * density).toInt()
+        val scroll = ScrollView(this)
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, pad / 2)
         }
+        scroll.addView(container)
 
         val lightInput = EditText(this).apply {
             hint = "Ej: las luces / luz del living / lámpara"
@@ -1994,31 +2501,34 @@ class MainActivity : Activity() {
         })
         container.addView(cameraInput)
 
-        AlertDialog.Builder(this)
-            .setTitle("Dispositivos Nexxt Home / Google Home")
-            .setView(container)
-            .setPositiveButton("Guardar") { _, _ ->
-                val l = lightInput.text?.toString()?.trim()?.ifBlank { "las luces" } ?: "las luces"
-                val s = switchInput.text?.toString()?.trim()?.ifBlank { "el interruptor" } ?: "el interruptor"
-                val c = cameraInput.text?.toString()?.trim()?.ifBlank { "la cámara" } ?: "la cámara"
-                prefs.edit()
-                    .putString("nexxt_light_name", l)
-                    .putString("nexxt_switch_name", s)
-                    .putString("nexxt_camera_name", c)
-                    .apply()
-                showHomeAssistantDrawer()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        showSafeDialog(
+            AlertDialog.Builder(this)
+                .setTitle("Dispositivos Nexxt Home / Google Home")
+                .setView(scroll)
+                .setPositiveButton("Guardar") { _, _ ->
+                    val l = lightInput.text?.toString()?.trim()?.take(80)?.ifBlank { "las luces" } ?: "las luces"
+                    val s = switchInput.text?.toString()?.trim()?.take(80)?.ifBlank { "el interruptor" } ?: "el interruptor"
+                    val c = cameraInput.text?.toString()?.trim()?.take(80)?.ifBlank { "la cámara" } ?: "la cámara"
+                    prefs.edit()
+                        .putString("nexxt_light_name", l)
+                        .putString("nexxt_switch_name", s)
+                        .putString("nexxt_camera_name", c)
+                        .apply()
+                    showHomeAssistantDrawer()
+                }
+                .setNegativeButton("Cancelar", null)
+        )
     }
 
     private fun showCustomGoogleHomeCommandDialog() {
         val density = resources.displayMetrics.density
         val pad = (20 * density).toInt()
+        val scroll = ScrollView(this)
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, pad / 2)
         }
+        scroll.addView(container)
 
         val cmdInput = EditText(this).apply {
             hint = "Ej: Apagar luz del dormitorio"
@@ -2033,37 +2543,46 @@ class MainActivity : Activity() {
         })
         container.addView(cmdInput)
 
-        AlertDialog.Builder(this)
-            .setTitle("Enviar Orden a Google Home / Nexxt")
-            .setView(container)
-            .setPositiveButton("Ejecutar ahora") { _, _ ->
-                val cmd = cmdInput.text?.toString()?.trim() ?: ""
-                if (cmd.isNotBlank()) {
-                    prefs.edit().putString("last_custom_gh_cmd", cmd).apply()
-                    closeSideDrawer()
-                    SystemCommandRunner.sendGoogleHomeAssistantCommand(this, cmd)
+        showSafeDialog(
+            AlertDialog.Builder(this)
+                .setTitle("Enviar Orden a Google Home / Nexxt")
+                .setView(scroll)
+                .setPositiveButton("Ejecutar ahora") { _, _ ->
+                    val cmd = cmdInput.text?.toString()?.trim()?.take(160) ?: ""
+                    if (cmd.isNotBlank()) {
+                        prefs.edit().putString("last_custom_gh_cmd", cmd).apply()
+                        closeSideDrawer()
+                        SystemCommandRunner.sendGoogleHomeAssistantCommand(this, cmd)
+                    }
                 }
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+                .setNegativeButton("Cancelar", null)
+        )
     }
 
     private fun triggerHomeAssistantWebhook(webhookId: String, friendlyName: String) {
-        val baseUrl = (prefs.getString("ha_url", "http://homeassistant.local:8123") ?: "http://homeassistant.local:8123")
+        val baseUrl = SecureVault.getSecret(this, "ha_url", "https://homeassistant.local:8123")
             .trim()
             .trimEnd('/')
-        val customWebhook = prefs.getString("ha_custom_webhook", "")?.trim() ?: ""
-        val targetHook = if (customWebhook.isNotBlank() && webhookId == "fasthometv_modo_cine") customWebhook else webhookId
+        if (!isValidHomeAssistantBaseUrl(baseUrl)) return
+
+        val customWebhook = sanitizeWebhookId(SecureVault.getSecret(this, "ha_custom_webhook", ""))
+        val safeDefaultHook = sanitizeWebhookId(webhookId)
+        val targetHook = if (customWebhook.isNotBlank() && webhookId == "fasthometv_modo_cine") {
+            customWebhook
+        } else {
+            safeDefaultHook
+        }
+        if (targetHook.isBlank()) return
 
         if (isDrawerOpen) {
             drawerHeaderSubtitle.text = "Enviando acción '$friendlyName' a $baseUrl..."
         }
-        bgExecutor.execute {
+        safeExecute {
             val ok = postHomeAssistantPayload(
                 baseUrl = baseUrl,
                 webhookId = targetHook,
                 payload = JSONObject().apply {
-                    put("action", webhookId)
+                    put("action", safeDefaultHook)
                     put("label", friendlyName)
                     put("device", "FastHomeTv")
                     put("weather", weatherSummary)
@@ -2071,10 +2590,11 @@ class MainActivity : Activity() {
                 }
             )
             mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
                 val msg = if (ok) {
                     "✓ Home Assistant ejecutó: $friendlyName"
                 } else {
-                    "No se pudo conectar a $baseUrl/api/webhook/$targetHook (verifica la IP en Configurar URL)"
+                    "No se pudo conectar por HTTPS a $baseUrl/api/webhook/$targetHook"
                 }
                 if (isDrawerOpen) {
                     drawerHeaderSubtitle.text = msg
@@ -2086,10 +2606,10 @@ class MainActivity : Activity() {
     }
 
     private fun notifyHomeAssistantAutoEvent(eventType: String, targetName: String) {
-        if (!prefs.getBoolean("ha_auto_events", true)) return
-        val baseUrl = (prefs.getString("ha_url", "") ?: "").trim().trimEnd('/')
-        if (baseUrl.isBlank()) return
-        bgExecutor.execute {
+        if (!prefs.getBoolean("ha_auto_events", false)) return
+        val baseUrl = SecureVault.getSecret(this, "ha_url", "").trim().trimEnd('/')
+        if (baseUrl.isBlank() || !isValidHomeAssistantBaseUrl(baseUrl)) return
+        safeExecute {
             postHomeAssistantPayload(
                 baseUrl = baseUrl,
                 webhookId = "fasthometv_evento",
@@ -2104,78 +2624,125 @@ class MainActivity : Activity() {
     }
 
     private fun postHomeAssistantPayload(baseUrl: String, webhookId: String, payload: JSONObject): Boolean {
+        val safeHook = sanitizeWebhookId(webhookId)
+        if (safeHook.isBlank() || !isValidHomeAssistantBaseUrl(baseUrl)) return false
+        var conn: HttpURLConnection? = null
         return try {
-            val endpoint = "$baseUrl/api/webhook/$webhookId"
-            val conn = URL(endpoint).openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 3000
-            conn.readTimeout = 3000
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            val token = prefs.getString("ha_token", "")?.trim() ?: ""
-            if (token.isNotBlank()) {
-                conn.setRequestProperty("Authorization", "Bearer $token")
+            val token = SecureVault.getSecret(this, "ha_token", "").trim()
+            // Si existe un token de autorización, exigir siempre HTTPS estricto para jamás exponer Bearer en texto claro
+            if (token.isNotBlank() && !baseUrl.startsWith("https://", ignoreCase = true)) {
+                return false
+            }
+            val encodedHook = URLEncoder.encode(safeHook, "UTF-8")
+            val endpoint = "$baseUrl/api/webhook/$encodedHook"
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3000
+                readTimeout = 3000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                if (token.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
             }
             conn.outputStream.use { out ->
                 out.write(payload.toString().toByteArray(Charsets.UTF_8))
             }
             val code = conn.responseCode
-            conn.disconnect()
             code in 200..299
         } catch (_: Exception) {
             false
+        } finally {
+            conn?.disconnect()
         }
     }
 
     private fun showHomeAssistantConfigDialog() {
         val density = resources.displayMetrics.density
         val pad = (20 * density).toInt()
+        val scroll = ScrollView(this)
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, pad / 2)
         }
+        scroll.addView(container)
 
         val urlInput = EditText(this).apply {
-            hint = "Ej: http://192.168.1.100:8123"
-            setText(prefs.getString("ha_url", "http://homeassistant.local:8123"))
+            hint = "Ej: https://homeassistant.local:8123"
+            setText(SecureVault.getSecret(this@MainActivity, "ha_url", "https://homeassistant.local:8123"))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine(true)
         }
 
         val hookInput = EditText(this).apply {
-            hint = "Webhook ID opcional (por defecto: fasthometv_modo_cine)"
-            setText(prefs.getString("ha_custom_webhook", ""))
+            hint = "Webhook ID alfanumérico (ej: fasthometv_modo_cine)"
+            setText(SecureVault.getSecret(this@MainActivity, "ha_custom_webhook", ""))
             inputType = InputType.TYPE_CLASS_TEXT
             setSingleLine(true)
         }
 
+        val tokenInput = EditText(this).apply {
+            hint = "Token Bearer opcional (requiere HTTPS)"
+            setText(SecureVault.getSecret(this@MainActivity, "ha_token", ""))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+
         container.addView(TextView(this).apply {
-            text = "Dirección IP o URL de tu servidor Home Assistant:"
+            text = "URL HTTPS de tu servidor Home Assistant:"
             textSize = 13f
         })
         container.addView(urlInput)
         container.addView(TextView(this).apply {
-            text = "Webhook ID personalizado (dejar vacío para usar los predeterminados):"
+            text = "Webhook ID personalizado (solo letras, números, guiones):"
             textSize = 13f
             setPadding(0, (10 * density).toInt(), 0, 0)
         })
         container.addView(hookInput)
+        container.addView(TextView(this).apply {
+            text = "Token Bearer opcional (se guarda cifrado en Android Keystore):"
+            textSize = 13f
+            setPadding(0, (10 * density).toInt(), 0, 0)
+        })
+        container.addView(tokenInput)
 
-        AlertDialog.Builder(this)
-            .setTitle("Configurar Home Assistant")
-            .setView(container)
-            .setPositiveButton("Guardar") { _, _ ->
-                val cleanUrl = urlInput.text?.toString()?.trim()?.ifBlank { "http://homeassistant.local:8123" }
-                    ?: "http://homeassistant.local:8123"
-                val cleanHook = hookInput.text?.toString()?.trim() ?: ""
-                prefs.edit()
-                    .putString("ha_url", cleanUrl)
-                    .putString("ha_custom_webhook", cleanHook)
-                    .apply()
-                showHomeAssistantDrawer()
+        showSafeDialog(
+            AlertDialog.Builder(this)
+                .setTitle("Configurar Home Assistant Seguro")
+                .setView(scroll)
+                .setPositiveButton("Guardar") { _, _ ->
+                    val candidateUrl = urlInput.text?.toString()?.trim()?.trimEnd('/')
+                        ?.ifBlank { "https://homeassistant.local:8123" }
+                        ?: "https://homeassistant.local:8123"
+                    if (!isValidHomeAssistantBaseUrl(candidateUrl)) {
+                        Toast.makeText(this, "URL inválida o puerto local restringido", Toast.LENGTH_LONG).show()
+                        return@setPositiveButton
+                    }
+                    val cleanHook = sanitizeWebhookId(hookInput.text?.toString() ?: "")
+                    val cleanToken = tokenInput.text?.toString()?.trim() ?: ""
+                    if (cleanToken.isNotBlank() && !candidateUrl.startsWith("https://", ignoreCase = true)) {
+                        Toast.makeText(this, "Para usar Token Bearer debes ingresar una URL https://", Toast.LENGTH_LONG).show()
+                        return@setPositiveButton
+                    }
+                    SecureVault.putSecret(this, "ha_url", candidateUrl)
+                    SecureVault.putSecret(this, "ha_custom_webhook", cleanHook)
+                    SecureVault.putSecret(this, "ha_token", cleanToken)
+                    showHomeAssistantDrawer()
+                }
+                .setNegativeButton("Cancelar", null)
+        )
+    }
+
+    private fun schedulePowerAction(action: () -> Unit) {
+        pendingPowerRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            pendingPowerRunnable = null
+            if (!isFinishing && !isDestroyed) {
+                action()
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        }
+        pendingPowerRunnable = r
+        mainHandler.postDelayed(r, 100L)
     }
 
     private fun showPowerDrawer() {
@@ -2196,9 +2763,9 @@ class MainActivity : Activity() {
                 iconTint = Color.parseColor("#F87171")
             ) {
                 closeSideDrawer()
-                mainHandler.postDelayed({
+                schedulePowerAction {
                     SystemCommandRunner.sleepDevice(this)
-                }, 100L)
+                }
             },
             DrawerOption(
                 iconRes = R.drawable.ic_refresh,
@@ -2219,9 +2786,9 @@ class MainActivity : Activity() {
                 iconTint = Color.parseColor("#38BDF8")
             ) {
                 closeSideDrawer()
-                mainHandler.postDelayed({
+                schedulePowerAction {
                     SystemCommandRunner.showSystemPowerMenuOrShutdown(this, directShutdown = false)
-                }, 100L)
+                }
             },
             DrawerOption(
                 iconRes = R.drawable.ic_power,
@@ -2232,9 +2799,9 @@ class MainActivity : Activity() {
                 iconTint = Color.parseColor("#F87171")
             ) {
                 closeSideDrawer()
-                mainHandler.postDelayed({
+                schedulePowerAction {
                     SystemCommandRunner.showSystemPowerMenuOrShutdown(this, directShutdown = true)
-                }, 100L)
+                }
             },
             DrawerOption(
                 iconRes = R.drawable.ic_moon,
@@ -2312,9 +2879,8 @@ class MainActivity : Activity() {
     private fun showPermissionsAndProtectionDrawer() {
         val isAccActive = LauncherAccessibilityService.isEnabled(this)
         val isBatteryOk = SystemCommandRunner.isBatteryOptimizationIgnored(this)
-        val isOverlayOk = SystemCommandRunner.isOverlayPermissionGranted(this)
-        val isUsageOk = SystemCommandRunner.isUsageStatsGranted(this)
-        val isHomeOk = SystemCommandRunner.isDefaultHomeLauncher(this)
+        val isMediaSyncOk = MediaSessionBridgeService.isNotificationAccessGranted(this)
+        val isHomeOk = cachedIsHomeDefault
 
         val options = listOf(
             DrawerOption(
@@ -2333,9 +2899,11 @@ class MainActivity : Activity() {
                 iconTint = Color.parseColor("#4ADE80")
             ) {
                 drawerHeaderSubtitle.text = "Configurando permisos y blindando FastHomeTv..."
-                bgExecutor.execute {
+                safeExecute {
                     SystemCommandRunner.enableAccessibilityAndDefaultHome(this)
+                    refreshSystemStatsAsync()
                     mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
                         if (!SystemCommandRunner.isBatteryOptimizationIgnored(this)) {
                             requestIgnoreBatteryOptimizationsDialog()
                         } else if (!LauncherAccessibilityService.isEnabled(this)) {
@@ -2388,38 +2956,23 @@ class MainActivity : Activity() {
                 requestIgnoreBatteryOptimizationsDialog()
             },
             DrawerOption(
-                iconRes = if (isOverlayOk) R.drawable.ic_check else R.drawable.ic_tv,
-                title = "3. Mostrar Sobre Otras Aplicaciones (Superposición)",
-                subtitle = if (isOverlayOk) {
-                    "Activo: Permite iniciar FastHomeTv desde cualquier pantalla"
+                iconRes = if (isMediaSyncOk) R.drawable.ic_check else R.drawable.ic_music,
+                title = "3. Sincronización de Reproductor (Spotify / SoundCloud)",
+                subtitle = if (isMediaSyncOk) {
+                    "Activo: Muestra canción, artista y carátula en vivo en la pantalla de inicio"
                 } else {
-                    "Pulsa OK y activa el permiso para FastHomeTv en la lista"
+                    "Pulsa OK para habilitar la detección de canciones en reproducción"
                 },
-                badge = if (isOverlayOk) "ACTIVO" else "ACEPTAR",
-                badgeColor = if (isOverlayOk) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24"),
-                iconTint = if (isOverlayOk) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24")
+                badge = if (isMediaSyncOk) "ACTIVO" else "ACEPTAR",
+                badgeColor = if (isMediaSyncOk) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24"),
+                iconTint = if (isMediaSyncOk) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24")
             ) {
                 closeSideDrawer()
-                openOverlayPermissionScreen()
-            },
-            DrawerOption(
-                iconRes = if (isUsageOk) R.drawable.ic_check else R.drawable.ic_apps,
-                title = "4. Acceso a Uso de Aplicaciones",
-                subtitle = if (isUsageOk) {
-                    "Activo: Detección precisa de apps recientes y protección del Home"
-                } else {
-                    "Pulsa OK y concede acceso de uso a FastHomeTv"
-                },
-                badge = if (isUsageOk) "ACTIVO" else "ACEPTAR",
-                badgeColor = if (isUsageOk) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24"),
-                iconTint = if (isUsageOk) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24")
-            ) {
-                closeSideDrawer()
-                openUsageAccessScreen()
+                openNotificationListenerScreen()
             },
             DrawerOption(
                 iconRes = R.drawable.ic_check,
-                title = "5. Blindaje Anti-Desinstalación ADB ($packageName)",
+                title = "4. Blindaje Anti-Desinstalación ADB ($packageName)",
                 subtitle = if (isHomeOk) {
                     "Blindado: FastHomeTv es el Home oficial y está excluido de cualquier borrado ADB"
                 } else {
@@ -2429,9 +2982,11 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#38BDF8"),
                 iconTint = Color.parseColor("#38BDF8")
             ) {
-                bgExecutor.execute {
+                safeExecute {
                     SystemCommandRunner.enableAccessibilityAndDefaultHome(this)
+                    cachedIsHomeDefault = SystemCommandRunner.isDefaultHomeLauncher(this)
                     mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
                         showPermissionsAndProtectionDrawer()
                         Toast.makeText(
                             this,
@@ -2474,25 +3029,16 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun openOverlayPermissionScreen() {
+    private fun openNotificationListenerScreen() {
         openFirstAvailableIntent(
-            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
-            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
+            Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"),
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
             Intent(Settings.ACTION_SETTINGS)
         )
     }
 
-    private fun openUsageAccessScreen() {
-        openFirstAvailableIntent(
-            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")),
-            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS)
-        )
-    }
-
     private fun showDefaultLauncherDrawer() {
-        val isHomeDefault = SystemCommandRunner.isDefaultHomeLauncher(this)
+        val isHomeDefault = cachedIsHomeDefault
         val isAccActive = LauncherAccessibilityService.isEnabled(this)
 
         val options = listOf(
@@ -2515,27 +3061,34 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#4ADE80"),
                 iconTint = Color.parseColor("#4ADE80")
             ) {
+                if (!isHeavyTaskRunning.compareAndSet(false, true)) return@DrawerOption
                 drawerHeaderSubtitle.text = "Fijando FastHomeTv como Launcher predeterminado..."
-                bgExecutor.execute {
-                    SystemCommandRunner.enableAccessibilityAndDefaultHome(this)
-                    val nowDefault = SystemCommandRunner.isDefaultHomeLauncher(this)
-                    mainHandler.post {
-                        if (nowDefault) {
-                            showDefaultLauncherDrawer()
-                            Toast.makeText(
-                                this,
-                                "¡FastHomeTv quedó fijado como Launcher Predeterminado!",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        } else {
-                            closeSideDrawer()
-                            Toast.makeText(
-                                this,
-                                "Selecciona 'FastHomeTv' y pulsa 'Siempre' con el control",
-                                Toast.LENGTH_LONG
-                            ).show()
-                            openDefaultHomeSettingsOrChooser()
+                safeExecute {
+                    try {
+                        SystemCommandRunner.enableAccessibilityAndDefaultHome(this)
+                        val nowDefault = SystemCommandRunner.isDefaultHomeLauncher(this)
+                        cachedIsHomeDefault = nowDefault
+                        mainHandler.post {
+                            if (isFinishing || isDestroyed) return@post
+                            if (nowDefault) {
+                                showDefaultLauncherDrawer()
+                                Toast.makeText(
+                                    this,
+                                    "¡FastHomeTv quedó fijado como Launcher Predeterminado!",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                closeSideDrawer()
+                                Toast.makeText(
+                                    this,
+                                    "Selecciona 'FastHomeTv' y pulsa 'Siempre' con el control",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                openDefaultHomeSettingsOrChooser()
+                            }
                         }
+                    } finally {
+                        isHeavyTaskRunning.set(false)
                     }
                 }
             },
@@ -2558,17 +3111,24 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#FBBF24"),
                 iconTint = Color.parseColor("#FBBF24")
             ) {
+                if (!isHeavyTaskRunning.compareAndSet(false, true)) return@DrawerOption
                 drawerHeaderSubtitle.text = "Desactivando launchers secundarios y fijando FastHomeTv..."
-                bgExecutor.execute {
-                    SystemCommandRunner.execShellCommand(
-                        "cmd package set-home-activity $packageName/.MainActivity; " +
-                            "pm disable-user --user 0 com.google.android.tvlauncher; " +
-                            "pm disable-user --user 0 com.google.android.leanbacklauncher; " +
-                            "pm disable-user --user 0 com.android.tv.Nowadaystelevision"
-                    )
-                    mainHandler.post {
-                        showDefaultLauncherDrawer()
-                        drawerHeaderSubtitle.text = "¡FastHomeTv fijado como único Launcher del dispositivo!"
+                safeExecute {
+                    try {
+                        SystemCommandRunner.execShellCommand(
+                            "cmd package set-home-activity $packageName/.MainActivity; " +
+                                "pm disable-user --user 0 com.google.android.tvlauncher; " +
+                                "pm disable-user --user 0 com.google.android.leanbacklauncher; " +
+                                "pm disable-user --user 0 com.android.tv.Nowadaystelevision"
+                        )
+                        cachedIsHomeDefault = SystemCommandRunner.isDefaultHomeLauncher(this)
+                        mainHandler.post {
+                            if (isFinishing || isDestroyed) return@post
+                            showDefaultLauncherDrawer()
+                            drawerHeaderSubtitle.text = "¡FastHomeTv fijado como único Launcher del dispositivo!"
+                        }
+                    } finally {
+                        isHeavyTaskRunning.set(false)
                     }
                 }
             },
@@ -2644,9 +3204,10 @@ class MainActivity : Activity() {
                 iconTint = Color.parseColor("#4ADE80")
             ) {
                 drawerHeaderSubtitle.text = "Activando servicio de accesibilidad y Home..."
-                bgExecutor.execute {
+                safeExecute {
                     val ok = SystemCommandRunner.enableAccessibilityAndDefaultHome(this)
                     mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
                         showAccessibilityForceDrawer()
                         if (ok) {
                             drawerHeaderSubtitle.text = "¡Servicio de Accesibilidad y FastHomeTv Predeterminado activados!"
@@ -2685,7 +3246,7 @@ class MainActivity : Activity() {
             DrawerOption(
                 iconRes = R.drawable.ic_star,
                 title = "Revisar Todos los Permisos de Instalación",
-                subtitle = "Batería, superposición, uso de apps y blindaje anti-desinstalación",
+                subtitle = "Accesibilidad, batería, sincronización musical y blindaje anti-desinstalación",
                 badge = "PERMISOS",
                 iconTint = Color.parseColor("#FBBF24")
             ) {
@@ -2717,26 +3278,37 @@ class MainActivity : Activity() {
                 badgeColor = Color.parseColor("#4ADE80"),
                 iconTint = Color.parseColor("#4ADE80")
             ) {
+                if (!isHeavyTaskRunning.compareAndSet(false, true)) {
+                    Toast.makeText(this, "Ya se están aplicando los comandos ADB...", Toast.LENGTH_SHORT).show()
+                    return@DrawerOption
+                }
                 drawerHeaderTitle.text = "Ejecutando ADB..."
                 drawerHeaderSubtitle.text = "Blindando FastHomeTv e iniciando secuencia ADB..."
-                bgExecutor.execute {
-                    val summary = SystemCommandRunner.runFullAdbOptimizationSuite(this) { stepMsg ->
-                        mainHandler.post {
-                            drawerHeaderSubtitle.text = stepMsg
+                safeExecute {
+                    try {
+                        val summary = SystemCommandRunner.runFullAdbOptimizationSuite(this) { stepMsg ->
+                            mainHandler.post {
+                                if (!isFinishing && !isDestroyed) {
+                                    drawerHeaderSubtitle.text = stepMsg
+                                }
+                            }
                         }
-                    }
-                    mainHandler.post {
-                        cachedRawApps = null
-                        refresh()
-                        drawerHeaderTitle.text = "¡Comandos Aplicados!"
-                        drawerHeaderSubtitle.text = summary
+                        mainHandler.post {
+                            if (isFinishing || isDestroyed) return@post
+                            cachedRawApps = null
+                            refresh()
+                            drawerHeaderTitle.text = "¡Comandos Aplicados!"
+                            drawerHeaderSubtitle.text = summary
+                        }
+                    } finally {
+                        isHeavyTaskRunning.set(false)
                     }
                 }
             },
             DrawerOption(
                 iconRes = R.drawable.ic_star,
                 title = "Asistente de Permisos Manuales (Si instalaste por Link)",
-                subtitle = "Aceptar permisos de Accesibilidad, Batería y Superposición con el control remoto",
+                subtitle = "Aceptar permisos de Accesibilidad, Batería y Reproductor con el control remoto",
                 badge = "PERMISOS",
                 badgeColor = Color.parseColor("#FBBF24"),
                 iconTint = Color.parseColor("#FBBF24")
@@ -2750,20 +3322,26 @@ class MainActivity : Activity() {
                 badge = "DEBLOAT",
                 iconTint = Color.parseColor("#F87171")
             ) {
+                if (!isHeavyTaskRunning.compareAndSet(false, true)) return@DrawerOption
                 drawerHeaderSubtitle.text = "Desactivando y desinstalando bloatware (FastHomeTv protegido)..."
-                bgExecutor.execute {
-                    for (pkg in SystemCommandRunner.DEBLOAT_DISABLE_PACKAGES) {
-                        if (pkg == packageName || pkg in SystemCommandRunner.PROTECTED_PACKAGES) continue
-                        SystemCommandRunner.execShellCommand("pm disable-user --user 0 $pkg")
-                    }
-                    for (pkg in SystemCommandRunner.DEBLOAT_UNINSTALL_PACKAGES) {
-                        if (pkg == packageName || pkg in SystemCommandRunner.PROTECTED_PACKAGES) continue
-                        SystemCommandRunner.execShellCommand("pm uninstall --user 0 $pkg")
-                    }
-                    mainHandler.post {
-                        cachedRawApps = null
-                        refresh()
-                        drawerHeaderSubtitle.text = "Bloatware desinstalado (FastHomeTv blindado intacto)."
+                safeExecute {
+                    try {
+                        for (pkg in SystemCommandRunner.DEBLOAT_DISABLE_PACKAGES) {
+                            if (pkg == packageName || pkg in SystemCommandRunner.PROTECTED_PACKAGES) continue
+                            SystemCommandRunner.execShellCommand("pm disable-user --user 0 $pkg")
+                        }
+                        for (pkg in SystemCommandRunner.DEBLOAT_UNINSTALL_PACKAGES) {
+                            if (pkg == packageName || pkg in SystemCommandRunner.PROTECTED_PACKAGES) continue
+                            SystemCommandRunner.execShellCommand("pm uninstall --user 0 $pkg")
+                        }
+                        mainHandler.post {
+                            if (isFinishing || isDestroyed) return@post
+                            cachedRawApps = null
+                            refresh()
+                            drawerHeaderSubtitle.text = "Bloatware desinstalado (FastHomeTv blindado intacto)."
+                        }
+                    } finally {
+                        isHeavyTaskRunning.set(false)
                     }
                 }
             },
@@ -2774,7 +3352,7 @@ class MainActivity : Activity() {
                 badge = "ANTI-OTA",
                 iconTint = Color.parseColor("#FBBF24")
             ) {
-                bgExecutor.execute {
+                safeExecute {
                     try {
                         Settings.Global.putInt(contentResolver, "ota_disable_automatic_update", 1)
                         Settings.Global.putInt(contentResolver, "auto_update_apps", 0)
@@ -2784,7 +3362,9 @@ class MainActivity : Activity() {
                         "settings put global ota_disable_automatic_update 1; settings put global auto_update_apps 0"
                     )
                     mainHandler.post {
-                        drawerHeaderSubtitle.text = "Actualizaciones automáticas OTA bloqueadas (1 / 0)."
+                        if (!isFinishing && !isDestroyed) {
+                            drawerHeaderSubtitle.text = "Actualizaciones automáticas OTA bloqueadas (1 / 0)."
+                        }
                     }
                 }
             },
@@ -2795,24 +3375,31 @@ class MainActivity : Activity() {
                 badge = "TURBO",
                 iconTint = Color.parseColor("#38BDF8")
             ) {
+                if (!isHeavyTaskRunning.compareAndSet(false, true)) return@DrawerOption
                 drawerHeaderSubtitle.text = "Aplicando escalas 0.5x y optimizando paquetes..."
-                bgExecutor.execute {
+                safeExecute {
                     try {
-                        Settings.Global.putFloat(contentResolver, Settings.Global.WINDOW_ANIMATION_SCALE, 0.5f)
-                        Settings.Global.putFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 0.5f)
-                        Settings.Global.putFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0.5f)
-                    } catch (_: Exception) {
-                    }
-                    SystemCommandRunner.execShellCommand(
-                        "settings put global window_animation_scale 0.5; " +
-                            "settings put global transition_animation_scale 0.5; " +
-                            "settings put global animator_duration_scale 0.5; " +
-                            "pm trim-caches 2G; " +
-                            "cmd package compile -m speed-profile -a",
-                        timeoutMs = 15000
-                    )
-                    mainHandler.post {
-                        drawerHeaderSubtitle.text = "¡Velocidad 0.5x, caché 2G y compilación speed-profile aplicados!"
+                        try {
+                            Settings.Global.putFloat(contentResolver, Settings.Global.WINDOW_ANIMATION_SCALE, 0.5f)
+                            Settings.Global.putFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 0.5f)
+                            Settings.Global.putFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0.5f)
+                        } catch (_: Exception) {
+                        }
+                        SystemCommandRunner.execShellCommand(
+                            "settings put global window_animation_scale 0.5; " +
+                                "settings put global transition_animation_scale 0.5; " +
+                                "settings put global animator_duration_scale 0.5; " +
+                                "pm trim-caches 2G; " +
+                                "cmd package compile -m speed-profile -a",
+                            timeoutMs = 15000
+                        )
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed) {
+                                drawerHeaderSubtitle.text = "¡Velocidad 0.5x, caché 2G y compilación speed-profile aplicados!"
+                            }
+                        }
+                    } finally {
+                        isHeavyTaskRunning.set(false)
                     }
                 }
             }
@@ -2826,7 +3413,7 @@ class MainActivity : Activity() {
     }
 
     private fun showVisibilityDrawer() {
-        val allInstalled = getAppsCached()
+        val allInstalled = cachedRawApps.orEmpty()
         val hiddenSet = HashSet(prefs.getStringSet("hidden", emptySet()) ?: emptySet())
 
         val options = mutableListOf<DrawerOption>()
@@ -2937,17 +3524,36 @@ class MainActivity : Activity() {
     }
 
     private fun showWeatherDrawer() {
+        val autoLocation = prefs.getBoolean("weather_auto_ip_consent", false)
+        val cityLabel = prefs.getString("weather_city_name", "Santiago") ?: "Santiago"
+
         val options = listOf(
             DrawerOption(
                 iconRes = R.drawable.ic_refresh,
                 title = "Actualizar pronóstico ahora",
-                subtitle = "Consultar datos meteorológicos en vivo desde Open-Meteo",
+                subtitle = "Consultar datos meteorológicos en vivo desde Open-Meteo ($cityLabel)",
                 badge = "LIVE",
                 iconTint = Color.parseColor("#38BDF8")
             ) {
                 weatherPill.text = "⛅ Actualizando..."
                 fetchLiveWeather()
                 closeSideDrawer()
+            },
+            DrawerOption(
+                iconRes = if (autoLocation) R.drawable.ic_check else R.drawable.ic_wifi,
+                title = if (autoLocation) "📍 Detectar Ciudad por Red Automáticamente: SÍ" else "📍 Detectar Ciudad por Red Automáticamente: NO",
+                subtitle = if (autoLocation) {
+                    "Consentimiento activo: detecta ciudad aproximada automáticamente"
+                } else {
+                    "Privacidad activa: usa la ciudad seleccionada sin consultar servicios de IP externos"
+                },
+                badge = if (autoLocation) "AUTO" else "PRIVADO",
+                badgeColor = if (autoLocation) Color.parseColor("#4ADE80") else Color.parseColor("#38BDF8"),
+                iconTint = if (autoLocation) Color.parseColor("#4ADE80") else Color.parseColor("#38BDF8")
+            ) {
+                prefs.edit().putBoolean("weather_auto_ip_consent", !autoLocation).apply()
+                fetchLiveWeather()
+                showWeatherDrawer()
             },
             DrawerOption(
                 iconRes = R.drawable.ic_settings,
@@ -3229,12 +3835,24 @@ class MainActivity : Activity() {
         drawerHeaderDivider.setBackgroundColor(dividerColor)
 
         dockContainer.setBackgroundResource(if (useLight) R.drawable.bg_dock_light else R.drawable.bg_dock)
+        miniPlayerBar.background = null
+        playerArt.setBackgroundResource(if (useLight) R.drawable.bg_badge_light else R.drawable.bg_badge)
 
         val pillBgRes = if (useLight) R.drawable.bg_pill_light else R.drawable.bg_pill
+        val playerBtnBgRes = if (useLight) R.drawable.bg_player_btn_light else R.drawable.bg_player_btn
         val pillTextCsl: ColorStateList = resources.getColorStateList(
             if (useLight) R.color.pill_text_color_light else R.color.pill_text_color,
             theme
         )
+
+        playerTrackBtn.setBackgroundResource(pillBgRes)
+        playerTitle.setTextColor(pillTextCsl)
+        playerSubtitle.setTextColor(pillTextCsl)
+        for (btn in listOf(playerPrevBtn, playerPlayPauseBtn, playerNextBtn)) {
+            btn.setBackgroundResource(playerBtnBgRes)
+            updatePlayerButtonIconTint(btn, btn.isFocused)
+        }
+        renderMiniPlayerSnapshot(MediaSessionBridgeService.getLatestSnapshot())
 
         val allPills = listOf(
             weatherPill, networkPill, inputsPill, settingsPill,
@@ -3257,34 +3875,48 @@ class MainActivity : Activity() {
     }
 
     private fun fetchLiveWeather() {
-        bgExecutor.execute {
+        safeExecute {
+            var conn: HttpURLConnection? = null
             try {
-                var lat = -33.45
-                var lon = -70.66
-                var city = "Santiago"
+                var lat = prefs.getString("weather_lat", "-33.45")?.toDoubleOrNull() ?: -33.45
+                var lon = prefs.getString("weather_lon", "-70.66")?.toDoubleOrNull() ?: -70.66
+                var city = prefs.getString("weather_city_name", "Santiago") ?: "Santiago"
 
-                try {
-                    val geoConn = URL("https://get.geojs.io/v1/ip/geo.json").openConnection() as HttpURLConnection
-                    geoConn.connectTimeout = 3000
-                    geoConn.readTimeout = 3000
-                    if (geoConn.responseCode == 200) {
-                        val geoJson = JSONObject(geoConn.inputStream.bufferedReader().readText())
-                        lat = geoJson.optString("latitude", "-33.45").toDoubleOrNull() ?: -33.45
-                        lon = geoJson.optString("longitude", "-70.66").toDoubleOrNull() ?: -70.66
-                        val detectedCity = geoJson.optString("city", "")
-                        if (detectedCity.isNotBlank()) city = detectedCity
+                // Solo consultar servicio de geolocalización por IP si el usuario activó explícitamente el consentimiento
+                if (prefs.getBoolean("weather_auto_ip_consent", false)) {
+                    var geoConn: HttpURLConnection? = null
+                    try {
+                        geoConn = (URL("https://get.geojs.io/v1/ip/geo.json").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 3000
+                            readTimeout = 3000
+                        }
+                        if (geoConn.responseCode == 200) {
+                            val geoBody = geoConn.inputStream.use { it.bufferedReader().readText() }
+                            val geoJson = JSONObject(geoBody)
+                            lat = geoJson.optString("latitude", "-33.45").toDoubleOrNull() ?: -33.45
+                            lon = geoJson.optString("longitude", "-70.66").toDoubleOrNull() ?: -70.66
+                            val detectedCity = geoJson.optString("city", "")
+                            if (detectedCity.isNotBlank()) city = detectedCity
+                            prefs.edit()
+                                .putString("weather_lat", lat.toString())
+                                .putString("weather_lon", lon.toString())
+                                .putString("weather_city_name", city)
+                                .apply()
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        geoConn?.disconnect()
                     }
-                    geoConn.disconnect()
-                } catch (_: Exception) {
                 }
 
                 val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto"
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 4000
-                conn.readTimeout = 4000
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                }
 
                 if (conn.responseCode == 200) {
-                    val body = conn.inputStream.bufferedReader().readText()
+                    val body = conn.inputStream.use { it.bufferedReader().readText() }
                     val json = JSONObject(body)
                     val current = json.getJSONObject("current")
                     val temp = Math.round(current.optDouble("temperature_2m", 18.0))
@@ -3312,6 +3944,7 @@ class MainActivity : Activity() {
                     prefs.edit().putString("cached_weather", pillText).apply()
 
                     mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
                         isDaytimeWeather = isDay
                         weatherSummary = pillText
                         weatherDetails = detailsText
@@ -3319,8 +3952,9 @@ class MainActivity : Activity() {
                         applyThemeBackground()
                     }
                 }
-                conn.disconnect()
             } catch (_: Exception) {
+            } finally {
+                conn?.disconnect()
             }
         }
     }
@@ -3374,7 +4008,11 @@ class MainActivity : Activity() {
         updateGreeting()
         applyThemeBackground()
         refresh()
+        refreshSystemStatsAsync()
         resetScreensaverIdleTimer()
+        MediaSessionBridgeService.registerListener(this, mediaSessionListener)
+        mainHandler.removeCallbacks(mediaSessionPollRunnable)
+        mainHandler.postDelayed(mediaSessionPollRunnable, 2_000L)
         mainHandler.removeCallbacks(mediaAutoRotateRunnable)
         mainHandler.postDelayed(mediaAutoRotateRunnable, 180_000L)
 
@@ -3458,38 +4096,79 @@ class MainActivity : Activity() {
             }
 
             val focused = window.currentFocus
-            val isFocusedInHeaderPills = focused === weatherPill || focused === networkPill || focused === inputsPill || focused === settingsPill
-            val isFocusedInMediaTabs = focused === tabExplore || focused === tabMovies || focused === tabShows || focused === tabSeries
+            val isFocusedInHeaderPills = focused === weatherPill ||
+                focused === networkPill ||
+                focused === inputsPill ||
+                focused === settingsPill
+            val isFocusedInMediaTabs = focused === tabExplore ||
+                focused === tabMovies ||
+                focused === tabShows ||
+                focused === tabSeries ||
+                focused === playerTrackBtn ||
+                focused === playerPrevBtn ||
+                focused === playerPlayPauseBtn ||
+                focused === playerNextBtn
             val isFocusedInMediaRow = focused != null && isDescendantOf(focused, mediaRow)
             val isFocusedInDock = focused != null && isDescendantOf(focused, favRow)
             val isFocusedInCategoryTabs = focused === catAll || focused === catRecent || focused === catStreaming || focused === catMedia || focused === catTools
             val isFocusedInAllGrid = focused != null && isDescendantOf(focused, allGrid)
 
-            // 0. Navegación desde los botones superiores (Clima, Red, Entradas, Ajustes)
-            if (isFocusedInHeaderPills) {
+            // 0. Navegación desde la barra superior (Clima -> Red -> Entradas -> Ajustes)
+            if (isFocusedInHeaderPills && focused != null) {
+                val headerOrder = listOf<View>(weatherPill, networkPill, inputsPill, settingsPill)
+                val hIdx = headerOrder.indexOf(focused)
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> return true
-                    KeyEvent.KEYCODE_DPAD_LEFT -> if (focused === weatherPill) return true
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (focused === settingsPill) return true
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (hIdx <= 0) return true
+                        headerOrder[hIdx - 1].requestFocus()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (hIdx < 0 || hIdx >= headerOrder.size - 1) return true
+                        headerOrder[hIdx + 1].requestFocus()
+                        return true
+                    }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (isAppsExpanded) setAppsExpanded(false)
-                        getActiveMediaTabView().requestFocus()
+                        if (miniPlayerBar.visibility == View.VISIBLE && hIdx >= 1) {
+                            playerTrackBtn.requestFocus()
+                        } else {
+                            getActiveMediaTabView().requestFocus()
+                        }
                         return true
                     }
                 }
             }
 
-            // 1. Navegación controlada en las pestañas (EXPLORA, PELÍCULAS, SHOWS, SERIES)
-            if (isFocusedInMediaTabs) {
+            // 1. Navegación controlada en las pestañas (EXPLORA, PELÍCULAS, SHOWS, SERIES) + Mini Reproductor
+            if (isFocusedInMediaTabs && focused != null) {
+                val row2Order = buildList<View> {
+                    add(tabExplore)
+                    add(tabMovies)
+                    add(tabShows)
+                    add(tabSeries)
+                    if (miniPlayerBar.visibility == View.VISIBLE) {
+                        add(playerTrackBtn)
+                        add(playerPrevBtn)
+                        add(playerPlayPauseBtn)
+                        add(playerNextBtn)
+                    }
+                }
+                val r2Idx = row2Order.indexOf(focused)
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (focused === tabExplore) return true
+                        if (r2Idx <= 0) return true
+                        row2Order[r2Idx - 1].requestFocus()
+                        return true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (focused === tabSeries) return true
+                        if (r2Idx < 0 || r2Idx >= row2Order.size - 1) return true
+                        row2Order[r2Idx + 1].requestFocus()
+                        return true
                     }
                     KeyEvent.KEYCODE_DPAD_UP -> {
-                        weatherPill.requestFocus()
+                        if (r2Idx >= 4) networkPill.requestFocus() else weatherPill.requestFocus()
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -3568,9 +4247,10 @@ class MainActivity : Activity() {
             if (isFocusedInAllGrid && focused != null) {
                 val holder = allGrid.findContainingViewHolder(focused)
                 val pos = holder?.bindingAdapterPosition ?: -1
+                val span = (allGrid.layoutManager as? GridLayoutManager)?.spanCount ?: currentGridSpanCount
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
-                        if (pos in 0..5) {
+                        if (pos in 0 until span) {
                             getActiveCategoryTabView().requestFocus()
                             return true
                         }
@@ -3620,6 +4300,9 @@ class MainActivity : Activity() {
 
     private fun open(app: AppEntry) {
         try {
+            if (app.pkg != MediaSessionBridgeService.getLatestSnapshot()?.packageName) {
+                MediaSessionBridgeService.clearLauncherPauseGrace()
+            }
             prefs.edit()
                 .putString("last_opened_pkg", app.pkg)
                 .putLong("last_used_${app.pkg}", System.currentTimeMillis())
@@ -3631,9 +4314,27 @@ class MainActivity : Activity() {
     }
 
     private fun getOrderedFavList(defaultSet: Set<String>): MutableList<String> {
-        val orderStr = prefs.getString("fav_order", null)
-        if (!orderStr.isNullOrBlank()) {
-            val list = orderStr.split(",").filter { it.isNotBlank() && it in defaultSet }.toMutableList()
+        val rawOrder = prefs.getString("fav_order_json", null)
+        if (!rawOrder.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(rawOrder)
+                val list = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val pkg = arr.optString(i, "").trim()
+                    if (pkg.isNotEmpty() && pkg in defaultSet && pkg !in list) {
+                        list.add(pkg)
+                    }
+                }
+                for (pkg in defaultSet) {
+                    if (pkg !in list) list.add(pkg)
+                }
+                return list
+            } catch (_: Exception) {
+            }
+        }
+        val legacyStr = prefs.getString("fav_order", null)
+        if (!legacyStr.isNullOrBlank()) {
+            val list = legacyStr.split(",").map { it.trim() }.filter { it.isNotEmpty() && it in defaultSet }.distinct().toMutableList()
             for (pkg in defaultSet) {
                 if (pkg !in list) list.add(pkg)
             }
@@ -3643,9 +4344,14 @@ class MainActivity : Activity() {
     }
 
     private fun saveFavList(list: List<String>) {
+        val cleanList = list.filter { SystemCommandRunner.isValidPackageName(it) }.distinct()
+        val jsonArr = JSONArray().apply {
+            cleanList.forEach { put(it) }
+        }
         prefs.edit()
-            .putStringSet("fav", HashSet(list))
-            .putString("fav_order", list.joinToString(","))
+            .putStringSet("fav", HashSet(cleanList))
+            .putString("fav_order_json", jsonArr.toString())
+            .putString("fav_order", cleanList.joinToString(","))
             .putBoolean("fav_initialized", true)
             .apply()
     }
@@ -3768,8 +4474,32 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        val rawApps = getAppsCached()
+        val rawApps = cachedRawApps
+        if (rawApps == null) {
+            loadAppsAsyncAndRefresh()
+            return
+        }
+        bindAppsToAdapters(rawApps)
+    }
 
+    private fun loadAppsAsyncAndRefresh() {
+        if (!isAppsLoading.compareAndSet(false, true)) return
+        safeExecute {
+            try {
+                val loaded = loadAppsFromPackageManager()
+                cachedRawApps = loaded
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        bindAppsToAdapters(loaded)
+                    }
+                }
+            } finally {
+                isAppsLoading.set(false)
+            }
+        }
+    }
+
+    private fun bindAppsToAdapters(rawApps: List<AppEntry>) {
         var hiddenSet = HashSet(prefs.getStringSet("hidden", emptySet()) ?: emptySet())
         if (!prefs.getBoolean("hidden_initialized", false)) {
             val defaultHidden = rawApps
@@ -3792,7 +4522,7 @@ class MainActivity : Activity() {
         if (!prefs.getBoolean("fav_initialized", false) && favSet.isEmpty() && visibleApps.isNotEmpty()) {
             val preferredOrder = listOf(
                 "netflix", "youtube.tv", "disney", "mundogo", "mxliptv", "xuper",
-                "mgstx", "spotify", "vlc"
+                "mgstx", "spotify", "soundcloud", "vlc"
             )
             val initialFavs = mutableListOf<String>()
             for (kw in preferredOrder) {
@@ -3842,7 +4572,7 @@ class MainActivity : Activity() {
         favRow.visibility = if (favs.isEmpty()) View.GONE else View.VISIBLE
 
         allGrid.post {
-            if (!isDrawerOpen && (forceDockFocusOnNextRefresh || window.currentFocus == null)) {
+            if (!isFinishing && !isDestroyed && !isDrawerOpen && (forceDockFocusOnNextRefresh || window.currentFocus == null)) {
                 forceDockFocusOnNextRefresh = false
                 val target = if (favs.isNotEmpty()) favRow else allGrid
                 target.getChildAt(0)?.findViewById<View>(R.id.card)?.requestFocus()
@@ -3853,9 +4583,8 @@ class MainActivity : Activity() {
     private fun getAppsCached(): List<AppEntry> {
         val existing = cachedRawApps
         if (existing != null) return existing
-        val loaded = loadAppsFromPackageManager()
-        cachedRawApps = loaded
-        return loaded
+        loadAppsAsyncAndRefresh()
+        return emptyList()
     }
 
     private fun loadAppsFromPackageManager(): List<AppEntry> {
@@ -3877,8 +4606,10 @@ class MainActivity : Activity() {
                 } catch (_: Exception) {
                     null
                 }
-                val accent = colorCache.getOrPut(pkg) {
-                    extractAccentColor(banner ?: icon)
+                val accent = synchronized(colorCache) {
+                    colorCache.getOrPut(pkg) {
+                        extractAccentColor(banner ?: icon)
+                    }
                 }
                 list.add(AppEntry(pkg, label, icon, banner, launch, accent))
             }
@@ -3890,8 +4621,13 @@ class MainActivity : Activity() {
         return try {
             val bmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
-            drawable.setBounds(0, 0, 24, 24)
-            drawable.draw(canvas)
+            val prevBounds = android.graphics.Rect(drawable.bounds)
+            val safeDrawable = drawable.constantState?.newDrawable()?.mutate() ?: drawable
+            safeDrawable.setBounds(0, 0, 24, 24)
+            safeDrawable.draw(canvas)
+            if (safeDrawable === drawable) {
+                drawable.bounds = prevBounds
+            }
 
             var rSum = 0L
             var gSum = 0L

@@ -10,4 +10,31 @@
     <string name="all_apps">APLICACIONES</string>
     <string name="hint">Mantén OK en cualquier app para fijar en el Dock u ocultar</string>
     <string name="accessibility_service_description">Fuerza FastHomeTv como Launcher predeterminado (estilo Projectivy) y habilita el menú de apagado, suspensión y reinicio en Android TV, Google TV y Decodificadores.</string>
+
+    <!-- Header & Navigation Strings -->
+    <string name="greeting_default">Buenas tardes</string>
+    <string name="weather_default">⛅ Clima</string>
+    <string name="tab_explore">EXPLORA</string>
+    <string name="tab_movies">PELÍCULAS</string>
+    <string name="tab_shows">SHOWS</string>
+    <string name="tab_series">SERIES</string>
+    <string name="pull_down_hint">⌄  Presiona ABAJO para revelar todas las aplicaciones</string>
+    <string name="all_apps_header">TODAS LAS APPS</string>
+    <string name="cat_all">Todas</string>
+    <string name="cat_recent">Recientes</string>
+    <string name="cat_streaming">Streaming y TV</string>
+    <string name="cat_media">Reproductores</string>
+    <string name="cat_tools">Herramientas</string>
+    <string name="drawer_header_title_default">Configuración</string>
+    <string name="drawer_header_subtitle_default">Ajustes del Launcher y Sistema Android TV</string>
+    <string name="media_tag_featured">DESTACADO</string>
+    <string name="pin_star_symbol">★</string>
+
+    <!-- Home Screen Universal Media Player Strings -->
+    <string name="player_idle_title">Reproductor Multimedia</string>
+    <string name="player_idle_subtitle">Spotify • SoundCloud • YouTube Music</string>
+    <string name="cd_player_open">Abrir aplicación de música o reproductor activo</string>
+    <string name="cd_player_prev">Canción anterior</string>
+    <string name="cd_player_play_pause">Reproducir o pausar</string>
+    <string name="cd_player_next">Siguiente canción</string>
 </resources>

@@ -11,7 +11,8 @@
         android:id="@+id/ambientGlow"
         android:layout_width="match_parent"
         android:layout_height="380dp"
-        android:layout_gravity="top" />
+        android:layout_gravity="top"
+        android:importantForAccessibility="no" />
 
     <!-- Main Content Column -->
     <LinearLayout
@@ -22,11 +23,11 @@
         android:clipToPadding="false"
         android:orientation="vertical"
         android:paddingStart="44dp"
-        android:paddingTop="20dp"
+        android:paddingTop="16dp"
         android:paddingEnd="44dp"
-        android:paddingBottom="14dp">
+        android:paddingBottom="12dp">
 
-        <!-- Clean Minimalist Header (Clock + Date + Weather on Left, Icon+Label Pills on Right) -->
+        <!-- Clean Minimalist Header (Clock + Date + Weather + Mini Universal Player + Action Pills) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -43,17 +44,19 @@
                 android:format12Hour="HH:mm"
                 android:format24Hour="HH:mm"
                 android:textColor="#FFFFFF"
-                android:textSize="32sp" />
+                android:textSize="30sp" />
 
             <View
                 android:id="@+id/clockDivider"
                 android:layout_width="1dp"
                 android:layout_height="24dp"
-                android:layout_marginStart="14dp"
-                android:layout_marginEnd="14dp"
-                android:background="#30FFFFFF" />
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="12dp"
+                android:background="#30FFFFFF"
+                android:importantForAccessibility="no" />
 
             <LinearLayout
+                android:id="@+id/greetingColumn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
@@ -62,8 +65,10 @@
                     android:id="@+id/greeting"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:ellipsize="end"
                     android:fontFamily="sans-serif-medium"
-                    android:text="Buenas tardes"
+                    android:maxLines="1"
+                    android:text="@string/greeting_default"
                     android:textColor="#F8FAFC"
                     android:textSize="13sp" />
 
@@ -73,6 +78,7 @@
                     android:layout_height="wrap_content"
                     android:format12Hour="EEEE, d 'de' MMMM"
                     android:format24Hour="EEEE, d 'de' MMMM"
+                    android:maxLines="1"
                     android:textColor="#94A3B8"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -81,16 +87,22 @@
                 android:id="@+id/weatherPill"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="16dp"
+                android:layout_marginStart="14dp"
                 android:background="@drawable/bg_pill"
                 android:clickable="true"
+                android:ellipsize="end"
                 android:focusable="true"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:maxLines="1"
+                android:maxWidth="170dp"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
                 android:paddingStart="14dp"
-                android:paddingTop="6dp"
+                android:paddingTop="8dp"
                 android:paddingEnd="14dp"
-                android:paddingBottom="6dp"
-                android:text="⛅ Clima"
+                android:paddingBottom="8dp"
+                android:text="@string/weather_default"
                 android:textColor="@color/pill_text_color"
                 android:textSize="11sp" />
 
@@ -112,20 +124,24 @@
                     android:id="@+id/networkPill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
+                    android:layout_marginEnd="6dp"
                     android:background="@drawable/bg_pill"
                     android:clickable="true"
                     android:drawableStart="@drawable/ic_wifi"
                     android:drawablePadding="6dp"
                     android:drawableTint="@color/pill_text_color"
+                    android:ellipsize="end"
                     android:focusable="true"
                     android:fontFamily="sans-serif-medium"
                     android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:minWidth="48dp"
+                    android:minHeight="48dp"
                     android:paddingStart="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingEnd="14dp"
-                    android:paddingBottom="6dp"
-                    android:text="Red"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="8dp"
+                    android:text="@string/network"
                     android:textColor="@color/pill_text_color"
                     android:textSize="11sp" />
 
@@ -133,20 +149,24 @@
                     android:id="@+id/inputsPill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
+                    android:layout_marginEnd="6dp"
                     android:background="@drawable/bg_pill"
                     android:clickable="true"
                     android:drawableStart="@drawable/ic_tv"
                     android:drawablePadding="6dp"
                     android:drawableTint="@color/pill_text_color"
+                    android:ellipsize="end"
                     android:focusable="true"
                     android:fontFamily="sans-serif-medium"
                     android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:minWidth="48dp"
+                    android:minHeight="48dp"
                     android:paddingStart="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingEnd="14dp"
-                    android:paddingBottom="6dp"
-                    android:text="Entradas"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="8dp"
+                    android:text="@string/inputs"
                     android:textColor="@color/pill_text_color"
                     android:textSize="11sp" />
 
@@ -159,14 +179,18 @@
                     android:drawableStart="@drawable/ic_settings"
                     android:drawablePadding="6dp"
                     android:drawableTint="@color/pill_text_color"
+                    android:ellipsize="end"
                     android:focusable="true"
                     android:fontFamily="sans-serif-medium"
                     android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:minWidth="48dp"
+                    android:minHeight="48dp"
                     android:paddingStart="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingEnd="14dp"
-                    android:paddingBottom="6dp"
-                    android:text="Ajustes"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="8dp"
+                    android:text="@string/settings"
                     android:textColor="@color/pill_text_color"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -177,8 +201,8 @@
             android:id="@+id/tabsHeaderRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="8dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="6dp"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:gravity="center_vertical"
@@ -188,16 +212,20 @@
                 android:id="@+id/tabExplore"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="10dp"
+                android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_pill"
                 android:clickable="true"
                 android:focusable="true"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:maxLines="1"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
                 android:paddingStart="14dp"
-                android:paddingTop="5dp"
+                android:paddingTop="6dp"
                 android:paddingEnd="14dp"
-                android:paddingBottom="5dp"
-                android:text="EXPLORA"
+                android:paddingBottom="6dp"
+                android:text="@string/tab_explore"
                 android:textColor="@color/pill_text_color"
                 android:textSize="12sp" />
 
@@ -205,16 +233,20 @@
                 android:id="@+id/tabMovies"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="10dp"
+                android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_pill"
                 android:clickable="true"
                 android:focusable="true"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:maxLines="1"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
                 android:paddingStart="14dp"
-                android:paddingTop="5dp"
+                android:paddingTop="6dp"
                 android:paddingEnd="14dp"
-                android:paddingBottom="5dp"
-                android:text="PELÍCULAS"
+                android:paddingBottom="6dp"
+                android:text="@string/tab_movies"
                 android:textColor="@color/pill_text_color"
                 android:textSize="12sp" />
 
@@ -222,16 +254,20 @@
                 android:id="@+id/tabShows"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="10dp"
+                android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_pill"
                 android:clickable="true"
                 android:focusable="true"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:maxLines="1"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
                 android:paddingStart="14dp"
-                android:paddingTop="5dp"
+                android:paddingTop="6dp"
                 android:paddingEnd="14dp"
-                android:paddingBottom="5dp"
-                android:text="SHOWS"
+                android:paddingBottom="6dp"
+                android:text="@string/tab_shows"
                 android:textColor="@color/pill_text_color"
                 android:textSize="12sp" />
 
@@ -243,60 +279,165 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:maxLines="1"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
                 android:paddingStart="14dp"
-                android:paddingTop="5dp"
+                android:paddingTop="6dp"
                 android:paddingEnd="14dp"
-                android:paddingBottom="5dp"
-                android:text="SERIES"
+                android:paddingBottom="6dp"
+                android:text="@string/tab_series"
                 android:textColor="@color/pill_text_color"
                 android:textSize="12sp" />
 
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
             <TextView
                 android:id="@+id/spotlightStatus"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="end"
+                android:maxLines="1"
                 android:textColor="#CBD5E1"
                 android:textSize="12sp" />
+
+            <!-- Universal Home Screen Mini Media Player (en fila 2 a la derecha, sin ocultar saludo/fecha ni chocar con el clima) -->
+            <LinearLayout
+                android:id="@+id/miniPlayerBar"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/playerTrackBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_pill"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_player_open"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:minWidth="48dp"
+                    android:minHeight="48dp"
+                    android:orientation="horizontal"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="4dp">
+
+                    <ImageView
+                        android:id="@+id/playerArt"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:background="@drawable/bg_badge"
+                        android:importantForAccessibility="no"
+                        android:padding="5dp"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/ic_music" />
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/playerTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:maxWidth="150dp"
+                            android:maxLines="1"
+                            android:text="@string/player_idle_title"
+                            android:textColor="@color/pill_text_color"
+                            android:textSize="11sp" />
+
+                        <TextView
+                            android:id="@+id/playerSubtitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxWidth="150dp"
+                            android:maxLines="1"
+                            android:text="@string/player_idle_subtitle"
+                            android:textColor="@color/pill_text_color"
+                            android:textSize="9sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <ImageView
+                    android:id="@+id/playerPrevBtn"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_player_btn"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_player_prev"
+                    android:focusable="true"
+                    android:padding="14dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_prev" />
+
+                <ImageView
+                    android:id="@+id/playerPlayPauseBtn"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_player_btn"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_player_play_pause"
+                    android:focusable="true"
+                    android:padding="13dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_play" />
+
+                <ImageView
+                    android:id="@+id/playerNextBtn"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_player_btn"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_player_next"
+                    android:focusable="true"
+                    android:padding="14dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_next" />
+            </LinearLayout>
         </LinearLayout>
 
-        <!-- Collapsible Top Media Showcase Section -->
-        <LinearLayout
-            android:id="@+id/exploreSection"
+        <!-- Collapsible Media Showcase Row (simplified hierarchy without redundant wrapper) -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/mediaRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:minHeight="242dp"
             android:clipChildren="false"
-            android:clipToPadding="false"
-            android:orientation="vertical">
+            android:clipToPadding="false" />
 
-            <!-- Media Showcase Row (16:9 Featured + 2:3 Posters) -->
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/mediaRow"
-                android:layout_width="match_parent"
-                android:layout_height="248dp"
-                android:clipChildren="false"
-                android:clipToPadding="false" />
-        </LinearLayout>
-
-        <!-- Apple TV / Free My TV Frosted Rounded Dock -->
+        <!-- Apple TV / Free My TV Frosted Rounded Dock (clipChildren="false" so glowing halo is never clipped) -->
         <LinearLayout
             android:id="@+id/dockContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:background="@drawable/bg_dock"
-            android:clipChildren="true"
+            android:clipChildren="false"
             android:clipToPadding="false"
             android:orientation="vertical"
             android:paddingStart="12dp"
-            android:paddingTop="8dp"
+            android:paddingTop="6dp"
             android:paddingEnd="12dp"
-            android:paddingBottom="6dp">
+            android:paddingBottom="4dp">
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/favRow"
@@ -322,14 +463,16 @@
             android:id="@+id/pullDownHint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:gravity="center"
-            android:text="⌄  Presiona ABAJO para revelar todas las aplicaciones"
-            android:textColor="#80FFFFFF"
+            android:maxLines="1"
+            android:text="@string/pull_down_hint"
+            android:textColor="#CBD5E1"
             android:textSize="11sp" />
 
-        <!-- Expandable All Apps Drawer Section (Revealed smoothly with GPU translation/alpha) -->
+        <!-- Expandable All Apps Drawer Section -->
         <LinearLayout
             android:id="@+id/appsDrawerSection"
             android:layout_width="match_parent"
@@ -340,144 +483,167 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <!-- Category Filter Bar -->
-            <LinearLayout
+            <!-- Category Filter Bar inside HorizontalScrollView to prevent overflow at 200% font scale -->
+            <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:layout_marginBottom="4dp"
                 android:clipChildren="false"
                 android:clipToPadding="false"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:fillViewport="true"
+                android:scrollbars="none">
 
-                <TextView
-                    android:id="@+id/allAppsLabel"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="12dp"
-                    android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="0.08"
-                    android:text="TODAS LAS APPS"
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp" />
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/catAll"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_pill"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:paddingStart="12dp"
-                    android:paddingTop="3dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="3dp"
-                    android:text="Todas"
-                    android:textColor="@color/pill_text_color"
-                    android:textSize="10sp" />
+                    <TextView
+                        android:id="@+id/allAppsLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="12dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:letterSpacing="0.08"
+                        android:maxLines="1"
+                        android:text="@string/all_apps_header"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp" />
 
-                <TextView
-                    android:id="@+id/catRecent"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_pill"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:paddingStart="12dp"
-                    android:paddingTop="3dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="3dp"
-                    android:text="Recientes"
-                    android:textColor="@color/pill_text_color"
-                    android:textSize="10sp" />
+                    <TextView
+                        android:id="@+id/catAll"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:minWidth="48dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="14dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="14dp"
+                        android:paddingBottom="6dp"
+                        android:text="@string/cat_all"
+                        android:textColor="@color/pill_text_color"
+                        android:textSize="12sp" />
 
-                <TextView
-                    android:id="@+id/catStreaming"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_pill"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:paddingStart="12dp"
-                    android:paddingTop="3dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="3dp"
-                    android:text="Streaming y TV"
-                    android:textColor="@color/pill_text_color"
-                    android:textSize="10sp" />
+                    <TextView
+                        android:id="@+id/catRecent"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:minWidth="48dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="14dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="14dp"
+                        android:paddingBottom="6dp"
+                        android:text="@string/cat_recent"
+                        android:textColor="@color/pill_text_color"
+                        android:textSize="12sp" />
 
-                <TextView
-                    android:id="@+id/catMedia"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_pill"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:paddingStart="12dp"
-                    android:paddingTop="3dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="3dp"
-                    android:text="Reproductores"
-                    android:textColor="@color/pill_text_color"
-                    android:textSize="10sp" />
+                    <TextView
+                        android:id="@+id/catStreaming"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:minWidth="48dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="14dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="14dp"
+                        android:paddingBottom="6dp"
+                        android:text="@string/cat_streaming"
+                        android:textColor="@color/pill_text_color"
+                        android:textSize="12sp" />
 
-                <TextView
-                    android:id="@+id/catTools"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_pill"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:paddingStart="12dp"
-                    android:paddingTop="3dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="3dp"
-                    android:text="Herramientas"
-                    android:textColor="@color/pill_text_color"
-                    android:textSize="10sp" />
+                    <TextView
+                        android:id="@+id/catMedia"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:minWidth="48dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="14dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="14dp"
+                        android:paddingBottom="6dp"
+                        android:text="@string/cat_media"
+                        android:textColor="@color/pill_text_color"
+                        android:textSize="12sp" />
 
-                <View
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
+                    <TextView
+                        android:id="@+id/catTools"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:minWidth="48dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="14dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="14dp"
+                        android:paddingBottom="6dp"
+                        android:text="@string/cat_tools"
+                        android:textColor="@color/pill_text_color"
+                        android:textSize="12sp" />
 
-                <TextView
-                    android:id="@+id/appCount"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:textColor="#64748B"
-                    android:textSize="11sp"
-                    android:visibility="gone" />
-            </LinearLayout>
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
 
-            <FrameLayout
+                    <TextView
+                        android:id="@+id/appCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:textColor="#64748B"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/allGrid"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipChildren="true"
-                android:clipToPadding="true">
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/allGrid"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:clipChildren="false"
-                    android:clipToPadding="false"
-                    android:paddingStart="6dp"
-                    android:paddingTop="6dp"
-                    android:paddingEnd="6dp"
-                    android:paddingBottom="16dp" />
-            </FrameLayout>
+                android:clipToPadding="false"
+                android:paddingStart="8dp"
+                android:paddingTop="14dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="18dp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -511,8 +677,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
+                android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
-                android:text="Configuración"
+                android:maxLines="2"
+                android:text="@string/drawer_header_title_default"
                 android:textColor="#FFFFFF"
                 android:textSize="22sp" />
 
@@ -523,7 +691,9 @@
                 android:layout_marginStart="4dp"
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="12dp"
-                android:text="Ajustes del Launcher y Sistema Android TV"
+                android:ellipsize="end"
+                android:maxLines="3"
+                android:text="@string/drawer_header_subtitle_default"
                 android:textColor="#94A3B8"
                 android:textSize="12sp" />
 
@@ -533,7 +703,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
                 android:layout_marginBottom="10dp"
-                android:background="#24FFFFFF" />
+                android:background="#24FFFFFF"
+                android:importantForAccessibility="no" />
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/drawerList"

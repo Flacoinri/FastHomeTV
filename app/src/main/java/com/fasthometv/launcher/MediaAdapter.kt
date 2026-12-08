@@ -30,13 +30,18 @@ class MediaAdapter(
 
     private var items: List<MediaItem> = emptyList()
     private var lightMode: Boolean = false
+    private val stableIdRegistry = HashMap<String, Long>()
+    private var nextStableId = 1L
 
     init {
         setHasStableIds(true)
     }
 
     override fun getItemId(position: Int): Long {
-        return items[position].id.hashCode().toLong()
+        val itemId = items[position].id
+        return synchronized(stableIdRegistry) {
+            stableIdRegistry.getOrPut(itemId) { nextStableId++ }
+        }
     }
 
     fun submit(list: List<MediaItem>) {
@@ -92,9 +97,13 @@ class MediaAdapter(
     override fun onBindViewHolder(h: VH, position: Int, payloads: MutableList<Any>) {
         if (payloads.isNotEmpty()) {
             val item = items[position]
-            if (item.bitmap != null) {
-                h.posterImage.setImageBitmap(item.bitmap)
+            val bmp = item.bitmap
+            if (bmp != null && !bmp.isRecycled) {
+                h.posterImage.setImageBitmap(bmp)
             }
+            h.mediaFocusBorder.setBackgroundResource(
+                if (lightMode) R.drawable.bg_card_light else R.drawable.bg_card
+            )
             val titleFocused = if (lightMode) Color.parseColor("#0F172A") else Color.WHITE
             val titleUnfocused = if (lightMode) Color.parseColor("#1E293B") else Color.parseColor("#E2E8F0")
             val metaColor = if (lightMode) Color.parseColor("#475569") else Color.parseColor("#94A3B8")
@@ -110,7 +119,7 @@ class MediaAdapter(
         val density = h.itemView.resources.displayMetrics.density
 
         val widthDp = if (item.isHeroWide || position == 0) 345 else 142
-        val heightDp = 196
+        val heightDp = 192
         val widthPx = (widthDp * density).toInt()
         val heightPx = (heightDp * density).toInt()
 
@@ -129,6 +138,12 @@ class MediaAdapter(
         h.mediaTitle.text = item.title
         h.mediaMeta.text = item.meta
         h.mediaTag.text = item.tag
+        h.posterImage.contentDescription = "${item.title}. ${item.meta}"
+        h.root.contentDescription = "${item.title}. ${item.meta}"
+
+        h.mediaFocusBorder.setBackgroundResource(
+            if (lightMode) R.drawable.bg_card_light else R.drawable.bg_card
+        )
 
         val titleFocused = if (lightMode) Color.parseColor("#0F172A") else Color.WHITE
         val titleUnfocused = if (lightMode) Color.parseColor("#1E293B") else Color.parseColor("#E2E8F0")
@@ -137,8 +152,9 @@ class MediaAdapter(
         h.mediaTitle.setTextColor(if (h.root.isFocused) titleFocused else titleUnfocused)
         h.mediaMeta.setTextColor(metaColor)
 
-        if (item.bitmap != null) {
-            h.posterImage.setImageBitmap(item.bitmap)
+        val bmp = item.bitmap
+        if (bmp != null && !bmp.isRecycled) {
+            h.posterImage.setImageBitmap(bmp)
         } else {
             h.posterImage.setImageDrawable(
                 GradientDrawable(
@@ -150,8 +166,8 @@ class MediaAdapter(
 
         h.root.setOnClickListener { onClick(item) }
         h.root.setOnFocusChangeListener { _, focused ->
-            val s = if (focused) 1.04f else 1f
-            h.posterBox.elevation = if (focused) 18f else 0f
+            val s = if (focused) 1.05f else 1f
+            h.posterBox.elevation = if (focused) 18f * density else 0f
             val fCol = if (lightMode) Color.parseColor("#0F172A") else Color.WHITE
             val uCol = if (lightMode) Color.parseColor("#1E293B") else Color.parseColor("#E2E8F0")
             h.mediaTitle.setTextColor(if (focused) fCol else uCol)

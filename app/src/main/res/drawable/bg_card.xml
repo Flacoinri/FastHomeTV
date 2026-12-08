@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Seleccionado: borde de luz fino y limpio (el resplandor lo dibuja GlowDrawable por fuera) -->
     <item android:state_focused="true">
         <shape android:shape="rectangle">
             <solid android:color="#00000000" />
             <stroke
-                android:width="3dp"
-                android:color="#FFFFFFFF" />
+                android:width="2dp"
+                android:color="#E6FFFFFF" />
             <corners android:radius="16dp" />
         </shape>
     </item>
